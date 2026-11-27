@@ -1,0 +1,45 @@
+// notification-service: nhật ký email. Database riêng (notification).
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../src/generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model NotificationLog {
+  id         String             @id @default(uuid())
+  /// Chống gửi trùng: `<event>:<bookingId>` với email chỉ gửi một lần mỗi booking, `<event>:<eventId>` với loại còn lại
+  dedupeKey  String             @unique @map("dedupe_key")
+  eventId    String             @map("event_id")
+  eventType  String             @map("event_type")
+  bookingId  String?            @map("booking_id")
+  pnr        String?
+  recipient  String
+  subject    String
+  /// Dữ liệu event để dựng lại email khi gửi lại (OTP đã bị xóa khỏi đây)
+  payload    Json
+  status     NotificationStatus @default(PENDING)
+  /// smtp: gửi qua Gmail; file: chưa cấu hình SMTP, lưu file .eml để xem (dev)
+  transport  String?
+  messageId  String?            @map("message_id")
+  error      String?
+  attempts   Int                @default(0)
+  sentAt     DateTime?          @map("sent_at")
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@index([bookingId])
+  @@index([recipient])
+  @@map("notification_logs")
+}

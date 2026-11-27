@@ -1,0 +1,119 @@
+// payment-service: giao dịch VNPay, hoàn tiền. Database riêng (payment).
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../src/generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PaymentPurpose {
+  BOOKING
+  CHANGE
+}
+
+/// PENDING: đã tạo URL, chờ IPN. CANCELLED: bị thay bằng URL mới. EXPIRED: quá hạn mà không có IPN.
+/// SUCCESS / FAILED: kết quả từ IPN. REFUNDED: đã hoàn hết số tiền.
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  CANCELLED
+  EXPIRED
+  REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum RefundMode {
+  API
+  RECORD
+}
+
+model Payment {
+  id               String         @id @default(uuid())
+  bookingId        String         @map("booking_id")
+  changeId         String?        @map("change_id")
+  userId           String         @map("user_id")
+  pnr              String
+  purpose          PaymentPurpose
+  amount           Int
+  status           PaymentStatus  @default(PENDING)
+  /// Mã giao dịch gửi VNPay (vnp_TxnRef), duy nhất
+  txnRef           String         @unique @map("txn_ref")
+  /// vnp_CreateDate (yyyyMMddHHmmss, GMT+7): refund API cần lại giá trị này
+  vnpCreateDate    String         @map("vnp_create_date")
+  payUrl           String         @map("pay_url")
+  expiresAt        DateTime       @map("expires_at")
+  vnpTransactionNo String?        @map("vnp_transaction_no")
+  vnpResponseCode  String?        @map("vnp_response_code")
+  bankCode         String?        @map("bank_code")
+  cardType         String?        @map("card_type")
+  vnpPayDate       String?        @map("vnp_pay_date")
+  paidAt           DateTime?      @map("paid_at")
+  refundedAmount   Int            @default(0) @map("refunded_amount")
+  /// booking từ chối khoản này (booking.payment_rejected): không tính là tiền đã trả cho booking
+  rejectedAt       DateTime?      @map("rejected_at")
+  rejectReason     String?        @map("reject_reason")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+  refunds          Refund[]
+
+  @@index([bookingId])
+  @@index([userId, createdAt])
+  @@index([status, expiresAt])
+  @@map("payments")
+}
+
+model Refund {
+  id              String       @id @default(uuid())
+  /// null khi không tìm thấy giao dịch nào để hoàn (refund FAILED, admin xử lý tay)
+  paymentId       String?      @map("payment_id")
+  payment         Payment?     @relation(fields: [paymentId], references: [id])
+  bookingId       String       @map("booking_id")
+  /// eventId của booking.cancelled / booking.payment_rejected: gom các refund của cùng một yêu cầu
+  groupRef        String       @map("group_ref")
+  amount          Int
+  /// CUSTOMER / FLIGHT_CANCELLED / SELL_FAILED / LATE / AMOUNT_MISMATCH
+  reason          String
+  status          RefundStatus @default(PENDING)
+  mode            RefundMode?
+  vnpResponseCode String?      @map("vnp_response_code")
+  message         String?
+  attempts        Int          @default(0)
+  processedAt     DateTime?    @map("processed_at")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  @@unique([groupRef, paymentId])
+  @@index([status, createdAt])
+  @@index([bookingId])
+  @@map("refunds")
+}
+
+model Outbox {
+  id          String    @id
+  eventType   String    @map("event_type")
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+  attempts    Int       @default(0)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  eventId     String   @id @map("event_id")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("processed_events")
+}

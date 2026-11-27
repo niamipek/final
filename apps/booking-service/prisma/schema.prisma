@@ -1,0 +1,238 @@
+// booking-service: vòng đời booking (saga), hành khách, ghế, dịch vụ bổ trợ, số vé, check-in, đổi chuyến, voucher. Database riêng (booking).
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../src/generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  REFUNDED
+}
+
+enum PaxType {
+  ADT
+  CHD
+  INF
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum Direction {
+  OUT
+  IN
+}
+
+enum ChangeStatus {
+  PENDING_PAYMENT
+  COMPLETED
+  EXPIRED
+  CANCELLED
+}
+
+enum VoucherType {
+  PERCENT
+  AMOUNT
+}
+
+model Booking {
+  id              String        @id @default(uuid())
+  pnr             String        @unique
+  userId          String        @map("user_id")
+  status          BookingStatus @default(PENDING_PAYMENT)
+  contactEmail    String        @map("contact_email")
+  contactPhone    String        @map("contact_phone")
+  contactName     String        @map("contact_name")
+  /// Σ (giá vé + thuế/phí) của mọi hành khách × chặng, lấy từ snapshot
+  fareAmount      Int           @map("fare_amount")
+  seatAmount      Int           @default(0) @map("seat_amount")
+  ancillaryAmount Int           @default(0) @map("ancillary_amount")
+  discountAmount  Int           @default(0) @map("discount_amount")
+  /// Số tiền khách phải trả cho booking (không gồm tiền đổi chuyến)
+  totalAmount     Int           @map("total_amount")
+  /// Tổng tiền đã thu (booking + các lần đổi chuyến)
+  paidAmount      Int           @default(0) @map("paid_amount")
+  voucherCode     String?       @map("voucher_code")
+  expiresAt       DateTime      @map("expires_at")
+  paymentId       String?       @map("payment_id")
+  confirmedAt     DateTime?     @map("confirmed_at")
+  cancelledAt     DateTime?     @map("cancelled_at")
+  cancelReason    String?       @map("cancel_reason")
+  refundAmount    Int?          @map("refund_amount")
+  refundedAt      DateTime?     @map("refunded_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  segments   BookingSegment[]
+  passengers Passenger[]
+  changes    BookingChange[]
+
+  @@index([userId, createdAt])
+  @@index([status, expiresAt])
+  @@map("bookings")
+}
+
+/// Snapshot chuyến bay + fare rule + bảng giá theo loại khách tại thời điểm đặt (FI1).
+model BookingSegment {
+  id                  String    @id @default(uuid())
+  bookingId           String    @map("booking_id")
+  direction           Direction
+  flightId            String    @map("flight_id")
+  flightNo            String    @map("flight_no")
+  airlineCode         String    @map("airline_code")
+  airlineName         String    @map("airline_name")
+  ticketPrefix        String    @map("ticket_prefix")
+  origin              String
+  destination         String
+  departAt            DateTime  @map("depart_at")
+  arriveAt            DateTime  @map("arrive_at")
+  flightStatus        String    @default("SCHEDULED") @map("flight_status")
+  cabin               String
+  fareFamilyCode      String    @map("fare_family_code")
+  /// fare rule: changeable, changeFee, refundable, refundFeePct, freeSeatSelection, standardSeatFee, hành lý...
+  fareRule            Json      @map("fare_rule")
+  basePrice           Int       @map("base_price")
+  /// { ADT: {fare, tax, total}, CHD: ..., INF: ... }
+  paxFares            Json      @map("pax_fares")
+  checkinReminderSent Boolean   @default(false) @map("checkin_reminder_sent")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  booking    Booking            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  passengers PassengerSegment[]
+
+  @@unique([bookingId, direction])
+  @@index([flightId])
+  @@map("booking_segments")
+}
+
+model Passenger {
+  id                    String    @id @default(uuid())
+  bookingId             String    @map("booking_id")
+  idx                   Int
+  type                  PaxType
+  fullName              String    @map("full_name")
+  /// Họ không dấu, viết hoa (tra cứu PNR + họ)
+  lastName              String    @map("last_name")
+  dob                   DateTime  @db.Date
+  gender                Gender
+  idNumber              String?   @map("id_number")
+  /// INF: hành khách ADT đi kèm
+  accompanyingAdultId   String?   @map("accompanying_adult_id")
+
+  booking  Booking            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  segments PassengerSegment[]
+
+  @@unique([bookingId, idx])
+  @@index([lastName])
+  @@map("passengers")
+}
+
+model PassengerSegment {
+  id             String    @id @default(uuid())
+  passengerId    String    @map("passenger_id")
+  segmentId      String    @map("segment_id")
+  fare           Int
+  tax            Int
+  seatNo         String?   @map("seat_no")
+  seatType       String?   @map("seat_type")
+  seatFee        Int       @default(0) @map("seat_fee")
+  ticketNo       String?   @unique @map("ticket_no")
+  checkedInAt    DateTime? @map("checked_in_at")
+  boardingPassNo String?   @unique @map("boarding_pass_no")
+
+  passenger   Passenger          @relation(fields: [passengerId], references: [id], onDelete: Cascade)
+  segment     BookingSegment     @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+  ancillaries BookingAncillary[]
+
+  @@unique([passengerId, segmentId])
+  @@map("passenger_segments")
+}
+
+model BookingAncillary {
+  id                 String   @id @default(uuid())
+  passengerSegmentId String   @map("passenger_segment_id")
+  type               String
+  code               String
+  name               String
+  weightKg           Int?     @map("weight_kg")
+  price              Int
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  passengerSegment PassengerSegment @relation(fields: [passengerSegmentId], references: [id], onDelete: Cascade)
+
+  @@map("booking_ancillaries")
+}
+
+/// UC33: yêu cầu đổi chuyến cho một chặng; chỗ chuyến mới được giữ bằng `newHoldRef` (= id) đến khi thanh toán.
+model BookingChange {
+  id          String       @id @default(uuid())
+  bookingId   String       @map("booking_id")
+  segmentId   String       @map("segment_id")
+  oldFlightId String       @map("old_flight_id")
+  newFlightId String       @map("new_flight_id")
+  /// Snapshot FI1 của chuyến mới
+  newSnapshot Json         @map("new_snapshot")
+  fareDiff    Int          @map("fare_diff")
+  changeFee   Int          @map("change_fee")
+  amount      Int
+  status      ChangeStatus @default(PENDING_PAYMENT)
+  expiresAt   DateTime     @map("expires_at")
+  paymentId   String?      @map("payment_id")
+  completedAt DateTime?    @map("completed_at")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([status, expiresAt])
+  @@map("booking_changes")
+}
+
+model Voucher {
+  code        String      @id
+  description String?
+  type        VoucherType
+  /// PERCENT: phần trăm (1–100); AMOUNT: số tiền VND
+  value       Int
+  maxDiscount Int?        @map("max_discount")
+  minAmount   Int         @default(0) @map("min_amount")
+  validFrom   DateTime    @map("valid_from")
+  validTo     DateTime    @map("valid_to")
+  usageLimit  Int         @map("usage_limit")
+  usedCount   Int         @default(0) @map("used_count")
+  active      Boolean     @default(true)
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  @@map("vouchers")
+}
+
+model Outbox {
+  id          String    @id
+  eventType   String    @map("event_type")
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+  attempts    Int       @default(0)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  eventId     String   @id @map("event_id")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("processed_events")
+}

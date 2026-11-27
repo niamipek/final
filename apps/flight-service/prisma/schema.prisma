@@ -1,0 +1,226 @@
+// flight-service: danh mục bay, chuyến bay, gói giá + fare rule, tồn chỗ, sơ đồ ghế, dịch vụ bổ trợ. Database riêng (flight).
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../src/generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Cabin {
+  ECONOMY
+  BUSINESS
+}
+
+enum FlightStatus {
+  SCHEDULED
+  DELAYED
+  CANCELLED
+  DEPARTED
+}
+
+enum SeatType {
+  STANDARD
+  FRONT
+  EXIT
+}
+
+enum SeatStatus {
+  AVAILABLE
+  HELD
+  SOLD
+}
+
+enum HoldStatus {
+  HELD
+  SOLD
+  RELEASED
+}
+
+/// NONE: mọi ghế tính phí · STANDARD: ghế thường miễn phí · ALL: miễn phí mọi ghế
+enum FreeSeatSelection {
+  NONE
+  STANDARD
+  ALL
+}
+
+enum AncillaryType {
+  BAGGAGE
+  MEAL
+}
+
+model Airport {
+  code      String   @id @db.VarChar(3)
+  name      String
+  city      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("airports")
+}
+
+model Airline {
+  id           String     @id @default(uuid())
+  code         String     @unique @db.VarChar(2)
+  /// 3 số đầu của số vé (vd Vietnam Airlines 738)
+  ticketPrefix String     @map("ticket_prefix") @db.VarChar(3)
+  name         String
+  createdAt    DateTime   @default(now()) @map("created_at")
+  aircrafts    Aircraft[]
+  flights      Flight[]
+
+  @@map("airlines")
+}
+
+model Aircraft {
+  id           String   @id @default(uuid())
+  registration String   @unique
+  model        String
+  airlineId    String   @map("airline_id")
+  /// { cabins: [{cabin, fromRow, toRow, letters}], front: {rows, fee}, exit: {rows, fee} }
+  seatLayout   Json     @map("seat_layout")
+  createdAt    DateTime @default(now()) @map("created_at")
+  airline      Airline  @relation(fields: [airlineId], references: [id])
+  flights      Flight[]
+
+  @@map("aircrafts")
+}
+
+model Flight {
+  id              String           @id @default(uuid())
+  flightNo        String           @map("flight_no")
+  airlineId       String           @map("airline_id")
+  aircraftId      String           @map("aircraft_id")
+  originCode      String           @map("origin_code") @db.VarChar(3)
+  destinationCode String           @map("destination_code") @db.VarChar(3)
+  departAt        DateTime         @map("depart_at")
+  arriveAt        DateTime         @map("arrive_at")
+  status          FlightStatus     @default(SCHEDULED)
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+  airline         Airline          @relation(fields: [airlineId], references: [id])
+  aircraft        Aircraft         @relation(fields: [aircraftId], references: [id])
+  inventory       CabinInventory[]
+  fares           FlightFare[]
+  seats           FlightSeat[]
+
+  @@index([originCode, destinationCode, departAt])
+  @@index([aircraftId, departAt])
+  @@map("flights")
+}
+
+/// Tồn chỗ theo khoang: chỗ trống = total - held - sold
+model CabinInventory {
+  id       String @id @default(uuid())
+  flightId String @map("flight_id")
+  cabin    Cabin
+  total    Int
+  held     Int    @default(0)
+  sold     Int    @default(0)
+  flight   Flight @relation(fields: [flightId], references: [id], onDelete: Cascade)
+
+  @@unique([flightId, cabin])
+  @@map("cabin_inventory")
+}
+
+/// Chỗ đang giữ / đã bán của một booking (holdRef = bookingId) trên một chuyến
+model InventoryHold {
+  id        String     @id @default(uuid())
+  holdRef   String     @map("hold_ref")
+  flightId  String     @map("flight_id")
+  cabin     Cabin
+  quantity  Int
+  status    HoldStatus @default(HELD)
+  holdUntil DateTime   @map("hold_until")
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  @@unique([holdRef, flightId])
+  @@index([status, holdUntil])
+  @@map("inventory_holds")
+}
+
+model FareFamily {
+  code              String            @id
+  cabin             Cabin
+  name              String
+  carryOnKg         Int               @map("carry_on_kg")
+  checkedKg         Int               @map("checked_kg")
+  changeable        Boolean
+  changeFee         Int               @map("change_fee")
+  refundable        Boolean
+  /// Phần trăm phí hoàn (0–100)
+  refundFeePct      Int               @map("refund_fee_pct")
+  freeSeatSelection FreeSeatSelection @map("free_seat_selection")
+  /// Phí chọn ghế thường khi gói không miễn phí ghế thường (vd ECO_SAVER 50.000đ)
+  standardSeatFee   Int               @default(0) @map("standard_seat_fee")
+  sortOrder         Int               @default(0) @map("sort_order")
+  fares             FlightFare[]
+
+  @@map("fare_families")
+}
+
+model FlightFare {
+  id             String     @id @default(uuid())
+  flightId       String     @map("flight_id")
+  fareFamilyCode String     @map("fare_family_code")
+  /// Giá vé gốc người lớn (VND), chưa gồm thuế/phí
+  price          Int
+  active         Boolean    @default(true)
+  flight         Flight     @relation(fields: [flightId], references: [id], onDelete: Cascade)
+  fareFamily     FareFamily @relation(fields: [fareFamilyCode], references: [code])
+
+  @@unique([flightId, fareFamilyCode])
+  @@map("flight_fares")
+}
+
+model FlightSeat {
+  id            String     @id @default(uuid())
+  flightId      String     @map("flight_id")
+  seatNo        String     @map("seat_no")
+  row           Int
+  cabin         Cabin
+  seatType      SeatType   @map("seat_type")
+  extraFee      Int        @default(0) @map("extra_fee")
+  status        SeatStatus @default(AVAILABLE)
+  holdRef       String?    @map("hold_ref")
+  holdExpiresAt DateTime?  @map("hold_expires_at")
+  flight        Flight     @relation(fields: [flightId], references: [id], onDelete: Cascade)
+
+  @@unique([flightId, seatNo])
+  @@index([flightId, holdRef])
+  @@map("flight_seats")
+}
+
+model AncillaryCatalog {
+  code        String        @id
+  type        AncillaryType
+  name        String
+  description String?
+  weightKg    Int?          @map("weight_kg")
+  price       Int
+  active      Boolean       @default(true)
+
+  @@map("ancillary_catalog")
+}
+
+model Outbox {
+  id          String    @id
+  eventType   String    @map("event_type")
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+  attempts    Int       @default(0)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  eventId     String   @id @map("event_id")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("processed_events")
+}
