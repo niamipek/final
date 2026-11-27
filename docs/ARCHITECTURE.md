@@ -20,23 +20,29 @@ flowchart TB
     NG --> GW
 
     subgraph DC["Docker Compose network"]
-        GW["API Gateway :3000<br/>verify JWT · RBAC · rate limit · correlation-id"]
+        subgraph SVC["Microservices: mỗi service mở GET /metrics"]
+            GW["API Gateway :3000<br/>verify JWT · RBAC · rate limit · correlation-id"]
+            AUTH["auth-service :3001"]
+            FLT["flight-service :3002"]
+            BKG["booking-service :3003"]
+            PAY["payment-service :3004"]
+            NOTI["notification-service :3005"]
+        end
 
-        AUTH["auth-service :3001"]
-        FLT["flight-service :3002"]
-        BKG["booking-service :3003"]
-        PAY["payment-service :3004"]
-        NOTI["notification-service :3005"]
+        subgraph DATA["Lưu trữ: database per service"]
+            ADB[("auth_db")]
+            FDB[("flight_db")]
+            BDB[("booking_db")]
+            PDB[("payment_db")]
+            NDB[("notification_db")]
+            RDS[("Redis")]
+        end
 
-        ADB[("auth_db")]
-        FDB[("flight_db")]
-        BDB[("booking_db")]
-        PDB[("payment_db")]
-        NDB[("notification_db")]
-        RDS[("Redis")]
-        MQ{{"RabbitMQ<br/>exchange flight-booking.events<br/>(topic) + DLQ"}}
-        PROM["Prometheus<br/>scrape /metrics của 6 service + RabbitMQ"]
-        GRAF["Grafana :3100"]
+        subgraph INFRA["Hạ tầng"]
+            MQ{{"RabbitMQ<br/>exchange flight-booking.events<br/>(topic) + DLQ"}}
+            PROM["Prometheus"]
+            GRAF["Grafana :3100"]
+        end
 
         GW --> AUTH & FLT & BKG & PAY & NOTI
         BKG ==>|"REST /internal"| FLT
@@ -44,17 +50,19 @@ flowchart TB
 
         AUTH --- ADB
         FLT --- FDB
+        FLT --- RDS
         BKG --- BDB
         PAY --- PDB
         NOTI --- NDB
-        FLT --- RDS
 
         FLT <-.->|event| MQ
         BKG <-.->|event| MQ
         PAY <-.->|event| MQ
         MQ -.->|event| NOTI
 
-        GRAF -->|query| PROM
+        PROM -.->|"scrape /metrics (15s)"| SVC
+        PROM -.->|"scrape"| MQ
+        GRAF -->|"query (PromQL)"| PROM
     end
 
     NOTI -->|SMTP| GM
