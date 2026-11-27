@@ -165,7 +165,7 @@ Nguyên tắc chia: mỗi service bao một **ngữ cảnh nghiệp vụ** (boun
 
 ### 2.3 Tác vụ định kỳ (actor Thời gian)
 
-Các tác vụ chạy bằng `@nestjs/schedule` ngay trong service sở hữu dữ liệu. Mỗi service chạy 1 instance nên tác vụ không bị chạy trùng.
+Các tác vụ chạy ngay trong service sở hữu dữ liệu, bằng hàm `scheduleEvery` trong `libs/common` (dùng `setInterval`; không dùng `@nestjs/schedule` vì thư viện này lỗi khi chạy trên Windows). Tác vụ an toàn khi chạy nhiều instance: mỗi bước là `UPDATE` có điều kiện theo trạng thái cũ (vd `WHERE status = 'PENDING_PAYMENT'`), instance nào cập nhật được thì instance đó phát event; outbox relay lấy event bằng `FOR UPDATE SKIP LOCKED`.
 
 | Service | Tác vụ | Chu kỳ | UC |
 |---|---|---|---|
@@ -174,6 +174,8 @@ Các tác vụ chạy bằng `@nestjs/schedule` ngay trong service sở hữu d�
 | booking | Publish `booking.checkin_opened` cho chặng khởi hành trong 24h tới (P3) | 15 phút | UC29 |
 | flight | Lưới an toàn: nhả hold quá `hold_until` (= `expires_at` + 5 phút), phòng khi mất `booking.expired` | 1 phút | UC19 |
 | booking, payment | Outbox relay: đẩy event chưa gửi sang RabbitMQ ([§3.4](#34-xử-lý-lỗi-khi-giao-tiếp)) | 1 giây | — |
+| payment | Payment `PENDING` quá hạn 5 phút mà không có IPN → `EXPIRED`; xử lý lại refund `PENDING` bị bỏ dở | 1 phút | UC25 |
+| notification | Gửi lại email `FAILED` (tối đa 3 lần) | 1 phút | UC27 |
 
 ### 2.4 Use case do service nào hiện thực
 

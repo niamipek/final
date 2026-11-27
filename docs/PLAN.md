@@ -181,17 +181,23 @@ Không có orchestrator; booking-service giữ trạng thái của saga, các se
   - Ghế `EXIT` chỉ dành cho ADT không đi kèm INF (quy định an toàn).
 - **PNR và số vé:**
   - **PNR** do booking-service tự sinh khi tạo booking: 6 ký tự từ bảng chữ/số bỏ ký tự dễ nhầm (`0 O 1 I`), ví dụ `K7XQ2M`. Cột `pnr` UNIQUE; trùng thì sinh lại.
-  - **Số vé** (`ticket_no`) sinh khi `CONFIRMED`, mỗi hành khách × chặng một số: 13 chữ số = mã hãng 3 số + số thứ tự từ DB sequence.
+  - **Số vé** (`ticket_no`) sinh khi `CONFIRMED`, mỗi hành khách × chặng một số, **kể cả INF**: 13 chữ số = mã hãng 3 số + số thứ tự từ DB sequence.
 - **Đặt vé:** chỉ chuyến `SCHEDULED` và còn ≥ **3h** trước giờ bay (cấu hình qua env).
-- **Hoàn vé** (xét lần lượt, gặp bước nào thỏa thì dừng):
+- **Voucher:** chỉ giảm trên **tiền vé (gồm thuế/phí)**, không giảm phí ghế và dịch vụ bổ trợ.
+- **Dịch vụ bổ trợ:** mỗi khách × chặng tối đa **1 gói hành lý và 1 suất ăn**; INF không mua hành lý.
+- **Hủy booking chưa thanh toán** (`PENDING_PAYMENT`): được phép, để nhả chỗ sớm; không phát sinh hoàn tiền.
+- **Hoàn vé** khi khách hủy booking `CONFIRMED` chưa check-in (xét lần lượt, gặp bước nào thỏa thì dừng):
   1. **Thời gian ân hạn:** hủy trong 24h kể từ lúc mua **và** chuyến còn trên 24h mới bay → hoàn **100%** tiền vé, bỏ qua fare rule.
-  2. **Gói không cho hoàn** (`refundable = false`, vd ECO_SAVER) → hoàn 0đ.
+  2. **Gói không cho hoàn** (`refundable = false`, vd ECO_SAVER) → hoàn 0đ tiền vé.
   3. **Còn lại** → hoàn `giá vé × (1 − refund_fee_pct)` theo fare rule của gói (vd ECO_STANDARD phí 30% → hoàn 70%).
-  - Phí dịch vụ bổ trợ không hoàn, trừ khi hãng hủy chuyến.
-- **Hãng hủy chuyến:** hoàn 100% toàn bộ và gửi email.
-- **Đổi chuyến:** cùng tuyến, giá mới ≥ giá cũ, trước giờ bay ≥ 3h; trả chênh lệch + phí đổi (phí không hoàn).
+  - **Thuế/phí luôn được hoàn**, kể cả gói SAVER.
+  - **Trừ phần voucher đã giảm**, tối đa bằng phần tiền vé được hoàn.
+  - Phí ghế và dịch vụ bổ trợ không hoàn, trừ khi hãng hủy chuyến.
+  - Ví dụ có số liệu: `docs/HUONG_DAN_DOC_CODE.md` mục 3.7.
+- **Hãng hủy chuyến:** hoàn 100% **mọi khoản khách đã trả** (vé, thuế, ghế, dịch vụ, phí đổi chuyến) và gửi email.
+- **Đổi chuyến:** cùng tuyến, cùng gói, giá mới ≥ giá cũ, trước giờ bay ≥ 3h; trả chênh lệch giá từng khách + phí đổi **× số khách có ghế (ADT + CHD)**; phí đổi không hoàn. Sau khi đổi, chặng đó được cấp **số vé mới**, **mất ghế đã chọn** (phí ghế cũ không hoàn) và mất trạng thái check-in.
 - **Sau khi xuất vé:** không sửa họ tên hành khách.
-- **Check-in online:** mở 24h, đóng 1h trước giờ bay; chỉ booking `CONFIRMED`; hành khách chưa có ghế được tự gán ghế trống cùng khoang.
+- **Check-in online:** mở 24h, đóng 1h trước giờ bay; chỉ booking `CONFIRMED`; hành khách chưa có ghế được tự gán ghế trống cùng khoang. Check-in **theo từng chặng**; booking chuyển `CHECKED_IN` khi mọi khách của chặng đã check-in.
 
 ### 3.4 Monitoring (Prometheus + Grafana)
 - **Mục đích:** biết hệ thống đang khỏe hay không khi chạy, thay vì đợi người dùng báo lỗi. Rubric có tiêu chí monitoring.
@@ -214,6 +220,7 @@ Không có orchestrator; booking-service giữ trạng thái của saga, các se
 | notification | `notification_logs` |
 
 - Mỗi service một container PostgreSQL riêng; tham chiếu sang service khác chỉ lưu ID, không có khóa ngoại xuyên database.
+- Sơ đồ ERD đầy đủ (sinh từ Prisma schema bằng `npm run erd`): `docs/ERD.md`.
 - `outbox`(id, event_type, payload, created_at, published_at): event chờ đẩy sang RabbitMQ, ghi cùng transaction với dữ liệu nghiệp vụ.
 
 ## 5. Công nghệ & cấu trúc repo
