@@ -1,0 +1,9 @@
+# Chỉ dùng khi phát triển: mở cổng database/Redis/RabbitMQ ra máy để chạy service bằng `npm run start:dev`.
+services:
+  auth-db: { ports: ["5433:5432"] }
+  flight-db: { ports: ["5434:5432"] }
+  booking-db: { ports: ["5435:5432"] }
+  payment-db: { ports: ["5436:5432"] }
+  notification-db: { ports: ["5437:5432"] }
+  redis: { ports: ["6380:6379"] }
+  rabbitmq: { ports: ["5673:5672"] }

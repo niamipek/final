@@ -1,0 +1,195 @@
+# Toàn bộ hệ thống: 6 service + 5 PostgreSQL + Redis + RabbitMQ + Prometheus + Grafana + web (nginx) + ngrok.
+# Chạy: docker compose up -d --build   (cần file .env, xem .env.example)
+x-db: &db
+  image: postgres:16-alpine
+  restart: unless-stopped
+  environment:
+    POSTGRES_USER: app
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U app"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+
+x-service: &service
+  restart: unless-stopped
+  env_file: .env
+  depends_on: &svc-deps
+    rabbitmq:
+      condition: service_healthy
+
+services:
+  # ------------------------------------------------------------------ databases (database per service)
+  auth-db:
+    <<: *db
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: auth }
+    volumes: [auth-db:/var/lib/postgresql/data]
+  flight-db:
+    <<: *db
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: flight }
+    volumes: [flight-db:/var/lib/postgresql/data]
+  booking-db:
+    <<: *db
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: booking }
+    volumes: [booking-db:/var/lib/postgresql/data]
+  payment-db:
+    <<: *db
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: payment }
+    volumes: [payment-db:/var/lib/postgresql/data]
+  notification-db:
+    <<: *db
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: notification }
+    volumes: [notification-db:/var/lib/postgresql/data]
+
+  # ------------------------------------------------------------------ infrastructure
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    volumes:
+      - ./infra/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - rabbitmq:/var/lib/rabbitmq
+    ports: ["15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  # ------------------------------------------------------------------ microservices
+  auth-service:
+    <<: *service
+    build: { context: ., dockerfile: apps/auth-service/Dockerfile }
+    environment:
+      PORT: 3001
+      DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD}@auth-db:5432/auth
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+      JWT_PRIVATE_KEY_FILE: /run/keys/jwt-private.pem
+      JWT_PUBLIC_KEY_FILE: /run/keys/jwt-public.pem
+    volumes: ["./keys:/run/keys:ro"]
+    depends_on:
+      <<: *svc-deps
+      auth-db: { condition: service_healthy }
+
+  flight-service:
+    <<: *service
+    build: { context: ., dockerfile: apps/flight-service/Dockerfile }
+    environment:
+      PORT: 3002
+      DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD}@flight-db:5432/flight
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      <<: *svc-deps
+      flight-db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  booking-service:
+    <<: *service
+    build: { context: ., dockerfile: apps/booking-service/Dockerfile }
+    environment:
+      PORT: 3003
+      DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD}@booking-db:5432/booking
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+      FLIGHT_SERVICE_URL: http://flight-service:3002
+    depends_on:
+      <<: *svc-deps
+      booking-db: { condition: service_healthy }
+
+  payment-service:
+    <<: *service
+    build: { context: ., dockerfile: apps/payment-service/Dockerfile }
+    environment:
+      PORT: 3004
+      DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD}@payment-db:5432/payment
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+      BOOKING_SERVICE_URL: http://booking-service:3003
+    depends_on:
+      <<: *svc-deps
+      payment-db: { condition: service_healthy }
+
+  notification-service:
+    <<: *service
+    build: { context: ., dockerfile: apps/notification-service/Dockerfile }
+    environment:
+      PORT: 3005
+      DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD}@notification-db:5432/notification
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+    depends_on:
+      <<: *svc-deps
+      notification-db: { condition: service_healthy }
+
+  api-gateway:
+    <<: *service
+    build: { context: ., dockerfile: apps/api-gateway/Dockerfile }
+    environment:
+      PORT: 3000
+      JWT_PUBLIC_KEY_FILE: /run/keys/jwt-public.pem
+      # ngrok → web (nginx) → gateway: bỏ qua 2 hop cuối của X-Forwarded-For để lấy IP thật cho rate limit
+      TRUST_PROXY_HOPS: "2"
+      AUTH_SERVICE_URL: http://auth-service:3001
+      FLIGHT_SERVICE_URL: http://flight-service:3002
+      BOOKING_SERVICE_URL: http://booking-service:3003
+      PAYMENT_SERVICE_URL: http://payment-service:3004
+      NOTIFICATION_SERVICE_URL: http://notification-service:3005
+    volumes: ["./keys:/run/keys:ro"]
+    ports: ["3000:3000"]
+    depends_on: [auth-service, flight-service, booking-service, payment-service, notification-service]
+
+  # ------------------------------------------------------------------ edge
+  web:
+    build: { context: ., dockerfile: web/Dockerfile }
+    restart: unless-stopped
+    ports: ["8080:80"]
+    depends_on: [api-gateway]
+
+  ngrok:
+    image: ngrok/ngrok:3.38.0-alpine
+    restart: unless-stopped
+    command: ["http", "--url=${NGROK_DOMAIN}", "web:80"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN}
+    ports: ["4040:4040"]
+    depends_on: [web]
+    profiles: ["public"]
+
+  # ------------------------------------------------------------------ monitoring
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3100:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  auth-db:
+  flight-db:
+  booking-db:
+  payment-db:
+  notification-db:
+  rabbitmq:

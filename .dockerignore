@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+apps/*/src/generated
+.git
+docs
+keys
+.env
+.env.*
+**/*.log
+postman
