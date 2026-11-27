@@ -207,25 +207,26 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
    - mỗi INF gắn với một ADT khác nhau;
    - tuổi khớp với loại khách: ADT/CHD tính tại ngày bay chặng đi; INF phải từ 7 ngày đến dưới 2 tuổi tại ngày bay của **mỗi** chặng (khứ hồi mà bé tròn 2 tuổi ở chiều về thì báo lỗi, yêu cầu đặt vé CHD);
    - khứ hồi: chặng về cùng tuyến ngược chiều và khởi hành sau chặng đi.
-3. Với mỗi chặng, booking-service gọi flight-service `GET /internal/flights/:id/fares/:code` để lấy **snapshot** chuyến bay, giá gói và fare rule.
+3. Với mỗi chặng, booking-service gọi flight-service `GET /internal/flights/:id/fares/:code` để lấy **snapshot**: chuyến bay, fare rule và **giá vé theo từng loại khách**.
+   - Flight-service là nơi duy nhất tính giá vé theo loại khách: `giá gói × hệ số khách + thuế/phí`, hệ số ADT 1.0, CHD 0.9, INF 0.1 (Vietnam Airlines, chặng nội địa; đọc từ cấu hình của flight-service). UC09 dùng chung cách tính này.
    - Kiểm tra chuyến ở `SCHEDULED` và còn ≥ 3h trước giờ bay.
-4. Booking-service tính tiền cho mỗi chặng: `Σ(giá gói × hệ số khách) + thuế/phí × số khách`, với hệ số ADT 1.0, CHD 0.9, INF 0.1 (Vietnam Airlines, chặng nội địa; đọc từ cấu hình).
-5. Booking-service gọi flight-service `POST /internal/inventory/hold` với `{holdRef: bookingId, items: [{flightId, cabin, quantity: ADT+CHD}], ttlMinutes: 15}`.
+4. Booking-service cộng tiền cho mỗi chặng: `Σ(giá vé của loại khách × số khách loại đó)`, lấy từ snapshot ở bước 3.
+5. Booking-service sinh `bookingId`, tính `expires_at = now + 15'`, rồi gọi flight-service `POST /internal/inventory/hold` với `{holdRef: bookingId, holdUntil: expires_at + 5', items: [{flightId, cabin, quantity: ADT+CHD}]}`.
 6. Flight-service giữ chỗ **nguyên tử cho mọi chặng**:
    - Mở transaction, khóa dòng `cabin_inventory` bằng `SELECT ... FOR UPDATE`.
    - Kiểm tra `total - held - sold ≥ quantity`, rồi tăng `held`.
-   - Lưu bản ghi hold kèm thời hạn.
+   - Ghi `inventory_holds` (holdRef, chặng, số chỗ, `hold_until`).
    - Chỉ cần một chặng thiếu chỗ là rollback toàn bộ.
 7. Booking-service **sinh PNR**: 6 ký tự ngẫu nhiên, không dùng ký tự dễ nhầm 0/O, 1/I (ví dụ `K7XQ2M`). Cột `pnr` là UNIQUE; nếu trùng thì sinh lại (tối đa 5 lần).
-8. Booking-service lưu `bookings` (`pnr`, `PENDING_PAYMENT`, `expires_at = now + 15'`), `booking_segments` (kèm snapshot), `passengers` và `passenger_segments` (chưa có ghế).
-9. Booking-service publish `booking.created` và trả booking (kèm PNR) về cho FE; FE hiển thị đồng hồ đếm ngược.
+8. Trong **một transaction**, booking-service lưu `bookings` (`pnr`, `PENDING_PAYMENT`, `expires_at`), `booking_segments` (kèm snapshot), `passengers`, `passenger_segments` (chưa có ghế) và event `booking.created` vào bảng `outbox`.
+9. Booking-service trả booking (kèm PNR) về cho FE; FE hiển thị đồng hồ đếm ngược. Tác vụ relay đẩy `booking.created` sang RabbitMQ.
 
 **Ngoại lệ:**
 - 2a. Vi phạm quy tắc hành khách → `400 INVALID_PASSENGERS`.
 - 3a. Chuyến không đặt được → `409 FLIGHT_NOT_BOOKABLE`.
 - 3b. Flight-service không phản hồi (timeout 3s, retry 2 lần) → `503 SERVICE_UNAVAILABLE`.
 - 6a. Không đủ chỗ → `409 INSUFFICIENT_SEATS` kèm thông tin chặng thiếu chỗ.
-- 7a. Lưu booking lỗi → gọi `POST /internal/inventory/release` (bù trừ).
+- 8a. Lưu booking lỗi → gọi `POST /internal/inventory/release` với cùng `holdRef` (bù trừ).
 
 - **Hậu điều kiện:** Chỗ được giữ trong 15 phút; booking có PNR và ở trạng thái `PENDING_PAYMENT`. Số vé **chưa** được sinh (chỉ sinh khi thanh toán xong, UC20).
 - **API:** `POST /api/bookings`
@@ -316,8 +317,9 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
 3. Customer xác nhận hủy. Booking chuyển sang `CANCELLED`, ghi nhận số tiền hoàn và publish `booking.cancelled` với `{refundAmount}`.
 4. Xử lý event `booking.cancelled`:
    - Flight trả chỗ và ghế về trạng thái trống (giảm `sold`).
-   - Payment tạo `refunds` (gọi VNPay refund sandbox, hoặc ghi nhận `PROCESSED`), rồi publish `payment.refunded`.
-5. Booking chuyển sang `REFUNDED`; Notification gửi email xác nhận hoàn tiền.
+   - Notification gửi email xác nhận hủy (event mang sẵn `contact`).
+   - Nếu `refundAmount > 0`: Payment tạo `refunds` (gọi VNPay refund sandbox, hoặc ghi nhận `PROCESSED`), rồi publish `payment.refunded`.
+5. Booking nhận `payment.refunded`, chuyển sang `REFUNDED` và publish `booking.refunded`; Notification gửi email xác nhận hoàn tiền.
 
 **Ngoại lệ:**
 - Đã check-in hoặc đã bay → `409 BOOKING_NOT_CANCELLABLE`.
@@ -334,11 +336,11 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
 1. Cron chạy mỗi phút, tìm các booking `PENDING_PAYMENT` có `expires_at < now`.
 2. Với mỗi booking tìm được: chuyển sang `EXPIRED` và publish `booking.expired`.
 3. Flight-service nhả mọi hold có `holdRef=bookingId`: giảm `held`, ghế `HELD` trở về AVAILABLE.
-4. **Lưới an toàn:** flight-service cũng có job riêng dọn các hold quá hạn, phòng trường hợp mất event.
+4. **Lưới an toàn:** flight-service cũng có job riêng dọn các hold quá `hold_until` (= `expires_at` + 5 phút), phòng trường hợp mất event.
 
 **Ngoại lệ:** IPN báo thành công **sau khi** booking đã `EXPIRED`:
 - Booking **không** được xác nhận lại, vì chỗ đã nhả.
-- Booking publish `booking.payment_late`, Payment hoàn 100%.
+- Booking publish `booking.payment_rejected` kèm số tiền của khoản thanh toán đó; Payment hoàn đúng số tiền này (100%). Payment không tự quyết số tiền hoàn.
 - Đây là điểm cần giải thích khi bảo vệ.
 
 ---
@@ -383,7 +385,7 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
 **Ngoại lệ:**
 - Booking hết hạn hoặc đã thanh toán → `409 BOOKING_NOT_PAYABLE`.
 - Đã có payment `PENDING` cùng số tiền → trả lại URL cũ (idempotent).
-- Tổng tiền đã đổi do chọn thêm ghế/dịch vụ → hủy payment cũ, tạo payment mới.
+- Tổng tiền đã đổi do chọn thêm ghế/dịch vụ → hủy payment cũ, tạo payment mới. Nếu khách vẫn trả bằng URL cũ: IPN vẫn được ghi nhận và publish `payment.succeeded`; booking thấy `amount` khác `total_amount` nên không xác nhận mà publish `booking.payment_rejected`, payment hoàn lại khoản đó.
 
 - **API:** `POST /api/payments/vnpay`
 
@@ -394,12 +396,14 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
 **Luồng chính (IPN, server-to-server qua URL public của ngrok):**
 1. VNPay gọi `GET /api/payments/vnpay/ipn?...&vnp_SecureHash=...`.
 2. Payment-service verify chữ ký, tìm payment theo `vnp_TxnRef` và kiểm tra số tiền khớp.
-3. Nếu payment đang `PENDING`:
+3. Nếu payment chưa có kết quả (`PENDING`, hoặc `CANCELLED` vì khách đã tạo URL mới), trong **một transaction**:
    - cập nhật `SUCCESS` (khi `vnp_ResponseCode=00`) hoặc `FAILED`;
-   - lưu `vnp_TransactionNo` và `paid_at`.
-4. Publish `payment.succeeded` hoặc `payment.failed`.
-5. Trả `{RspCode: "00", Message: "Confirm Success"}`.
-6. Booking-service xử lý `payment.succeeded`: chuyển `CONFIRMED`, rồi thực hiện UC20.
+   - lưu `vnp_TransactionNo` và `paid_at`;
+   - ghi event `payment.succeeded` hoặc `payment.failed` vào bảng `outbox`.
+4. Trả `{RspCode: "00", Message: "Confirm Success"}`. Tác vụ relay đẩy event sang RabbitMQ; nhờ outbox, event không mất kể cả khi RabbitMQ đang lỗi.
+5. Booking-service xử lý `payment.succeeded`:
+   - booking còn `PENDING_PAYMENT` và `amount` = `total_amount` → chuyển `CONFIRMED`, rồi thực hiện UC20;
+   - ngược lại (đã `EXPIRED`/`CANCELLED`, hoặc sai số tiền) → publish `booking.payment_rejected`, payment hoàn tiền (UC19).
 
 **Return URL:** VNPay redirect người dùng về FE `/payment/result`. FE gọi `GET /api/payments/vnpay/return`, nhưng **chỉ để hiển thị**. Trạng thái chính thức luôn lấy từ IPN.
 
@@ -462,9 +466,10 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
 **Luồng đổi trạng thái:**
 1. Admin chuyển chuyến sang `DELAYED` (kèm giờ mới) hoặc `CANCELLED`.
 2. Hệ thống publish `flight.status_changed`.
-3. Các service khác xử lý event:
-   - Booking: nếu chuyến bị hủy, hủy và **hoàn 100%** cho mọi booking có chặng thuộc chuyến này.
-   - Notification: gửi email cho hành khách (UC28).
+3. Booking-service xử lý event, vì chỉ booking biết booking nào có chặng thuộc chuyến này:
+   - `DELAYED`: cập nhật giờ bay trong snapshot của chặng, publish `booking.schedule_changed` cho từng booking.
+   - `CANCELLED`: hủy và **hoàn 100%** mọi booking có chặng thuộc chuyến này, publish `booking.cancelled` (`reason=FLIGHT_CANCELLED`) cho từng booking.
+4. Notification nhận các event của booking (đã kèm `contact`) và gửi email cho hành khách (UC28). Luồng đầy đủ: sơ đồ 4.5 trong ARCHITECTURE.md.
 
 **Ngoại lệ:**
 - Sửa chuyến đã cất cánh → `409 FLIGHT_ALREADY_DEPARTED`.
@@ -490,20 +495,5 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
 
 ---
 
-## Ma trận Use Case – Service – Event
-| UC | Service chính | Gọi đồng bộ | Event phát ra |
-|---|---|---|---|
-| UC01–03 | auth | – | – |
-| UC07, 09 | flight | – | – |
-| UC10 | booking | booking → flight (giữ ghế) | – |
-| UC11–13 | flight | – | `flight.status_changed` |
-| UC14–15 | booking | booking → flight (snapshot, giữ chỗ) | `booking.created` |
-| UC31 | booking | booking → flight (giá dịch vụ) | – |
-| UC17, 32 | booking | – | – |
-| UC18 | booking | – | `booking.cancelled` → `payment.refunded` |
-| UC19 | booking | – | `booking.expired` |
-| UC20 | booking | – | `booking.confirmed` |
-| UC21 | booking | booking → flight (tự gán ghế) | `booking.checked_in` |
-| UC23 | payment | payment → booking (kiểm tra) | – |
-| UC24 | payment | – | `payment.succeeded` / `payment.failed` |
-| UC27 | notification | – | – (chỉ consume) |
+## Ánh xạ Use Case – Service – Event
+Ánh xạ đầy đủ 33 use case sang service, lời gọi REST nội bộ và event nằm ở [ARCHITECTURE.md §2.4](ARCHITECTURE.md#24-use-case-do-service-nào-hiện-thực). Bảng chỉ được ghi ở tài liệu kiến trúc để hai file không lệch nhau.

@@ -21,7 +21,7 @@
 ## 2. Danh sách Use Case
 Mức ưu tiên: **P1** bắt buộc, **P2** nên có, **P3** làm nếu còn thời gian.
 
-Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một use case tổng quát và được phân rã ở trang cùng số trong sơ đồ use case (`docs/diagrams/use-case.drawio`). Cách nhóm này không phụ thuộc việc chia service; ánh xạ sang service nằm ở §3.
+Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một use case tổng quát và được phân rã ở trang cùng số trong sơ đồ use case (`docs/diagrams/use-case.drawio`). Cách nhóm này không phụ thuộc việc chia service; ánh xạ use case sang service nằm ở [ARCHITECTURE.md §2.4](ARCHITECTURE.md#24-use-case-do-service-nào-hiện-thực).
 
 ### 1. Quản lý tài khoản
 | ID | Use Case | Actor | Ưu tiên |
@@ -108,11 +108,14 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 ---
 
 ## 3. Kiến trúc Microservices
-Chi tiết đầy đủ nằm ở [ARCHITECTURE.md](ARCHITECTURE.md): sơ đồ kiến trúc, lý do chia service, dữ liệu mỗi service sở hữu, ma trận giao tiếp, xử lý lỗi và 4 sequence diagram. Phần dưới đây là tóm tắt.
+Chi tiết đầy đủ nằm ở [ARCHITECTURE.md](ARCHITECTURE.md): sơ đồ kiến trúc và thành phần triển khai, lý do chia service, dữ liệu mỗi service sở hữu, ánh xạ use case sang service, ma trận giao tiếp, saga, xử lý lỗi và 5 sequence diagram. Phần dưới đây là tóm tắt.
 
 ```
-          React FE
+     Trình duyệt (React SPA), VNPay IPN
              │  HTTPS (ngrok)
+      ┌──────▼──────┐
+      │ web (nginx) │  ← file tĩnh FE; /api/* chuyển sang Gateway
+      └──────┬──────┘
       ┌──────▼──────┐
       │ API Gateway │  ← xác thực JWT, phân quyền, rate limit, route
       └──────┬──────┘
@@ -120,42 +123,47 @@ Chi tiết đầy đủ nằm ở [ARCHITECTURE.md](ARCHITECTURE.md): sơ đồ 
    ▼        ▼        ▼         ▼            ▼
  Auth    Flight   Booking   Payment    Notification
  (PG)    (PG)     (PG)      (PG)       (PG)
-         │ Redis (lock giữ chỗ/ghế, cache tìm kiếm)
+         │ Redis (cache kết quả tìm kiếm)
    ─────────── RabbitMQ (event bus) ───────────
    Prometheus ← /metrics của mọi service → Grafana
 ```
 
+Mỗi `(PG)` là một container PostgreSQL riêng. Giữ chỗ và ghế dùng transaction và row lock của PostgreSQL, không dùng Redis.
+
 | Service | Trách nhiệm |
 |---|---|
-| **api-gateway** | Điểm vào duy nhất: verify JWT, kiểm tra role, proxy, rate limit, correlation-id |
+| **api-gateway** | Điểm vào duy nhất của API: verify JWT, kiểm tra role, proxy, rate limit, correlation-id |
 | **auth-service** | Tài khoản, token, role, hồ sơ, hành khách lưu sẵn |
-| **flight-service** | Sân bay, hãng, máy bay, chuyến bay; gói giá + fare rule; danh mục dịch vụ bổ trợ; tồn chỗ theo khoang; sơ đồ ghế; giữ/nhả/chốt chỗ và ghế; tìm kiếm |
-| **booking-service** | Booking nhiều chặng, hành khách, liên hệ, dịch vụ bổ trợ, tính tiền, vòng đời booking, PNR/e-ticket, check-in, hủy/đổi, tra cứu PNR, saga |
+| **flight-service** | Sân bay, hãng, máy bay, chuyến bay; gói giá + fare rule; bảng giá (giá vé theo loại khách, giá dịch vụ bổ trợ); tồn chỗ theo khoang; sơ đồ ghế; giữ/nhả/chốt chỗ và ghế; tìm kiếm |
+| **booking-service** | Booking nhiều chặng, hành khách, liên hệ, dịch vụ bổ trợ, tính tiền booking, vòng đời booking, PNR/e-ticket, check-in, hủy/đổi, tra cứu PNR, giữ trạng thái saga |
 | **payment-service** | VNPay (URL, IPN, verify), giao dịch, hoàn tiền, thu thêm khi đổi chuyến |
 | **notification-service** | Nhận event, gửi email, lưu log |
 
 ### 3.1 Giao tiếp giữa các service
 - **REST đồng bộ** (cần câu trả lời ngay):
-  - Booking → Flight: snapshot giá + fare rule; giữ/nhả chỗ và ghế; tra danh mục dịch vụ bổ trợ.
-  - Payment → Booking: kiểm tra booking và số tiền.
+  - Booking → Flight: snapshot chuyến bay + fare rule + giá vé theo loại khách; giữ/nhả chỗ và ghế; tự gán ghế khi check-in; báo giá dịch vụ bổ trợ.
+  - Payment → Booking: kiểm tra booking và số tiền (thêm `BI2` khi đổi chuyến, P3).
 - **RabbitMQ bất đồng bộ** (báo tin "việc này đã xảy ra", ai quan tâm thì tự xử lý). Exchange `flight-booking.events` (topic), mỗi queue có DLQ. Danh sách event và bên nhận: [API_ENDPOINTS.md §8](API_ENDPOINTS.md#8-danh-sách-event-rabbitmq); lý do chọn REST hay event cho từng cặp service: [ARCHITECTURE.md §3](ARCHITECTURE.md#3-giao-tiếp-giữa-các-service).
 - Chiều gọi REST chỉ đi một hướng `payment → booking → flight`, không có vòng; flight, auth, notification không gọi REST sang service nào.
-- **Xử lý lỗi:** format lỗi chung; timeout + retry khi gọi REST; dead-letter queue (DLQ) cho message xử lý lỗi nhiều lần; idempotency cho IPN và consumer; outbox pattern (P3).
+- Event gửi cho notification luôn mang sẵn người nhận (`contact`), nên notification không phải gọi ngược service nào.
+- **Xử lý lỗi:** format lỗi chung; timeout + retry khi gọi REST; dead-letter queue (DLQ) cho message xử lý lỗi nhiều lần; idempotency cho IPN và consumer; outbox pattern (bắt buộc ở booking và payment).
 
 ### 3.2 Saga đặt vé (choreography)
-1. `POST /bookings` → Booking lấy snapshot các chặng từ Flight, validate, tính giá.
-2. Flight `POST /internal/inventory/hold`: giữ N chỗ trong khoang mỗi chặng (all-or-nothing, transaction có lock), hết hạn sau 15 phút.
-3. Booking sinh PNR, lưu `PENDING_PAYMENT` → publish `booking.created`.
+Không có orchestrator; booking-service giữ trạng thái của saga, các service khác phản ứng theo event.
+1. `POST /bookings` → Booking lấy snapshot các chặng từ Flight (đã có giá vé theo loại khách), validate, cộng tổng tiền.
+2. Flight `POST /internal/inventory/hold`: giữ N chỗ trong khoang mỗi chặng (all-or-nothing, transaction có lock), giữ đến `expires_at` + 5 phút.
+3. Booking sinh PNR, lưu `PENDING_PAYMENT` (hạn 15 phút) và event `booking.created` vào outbox trong cùng transaction.
 4. (Tùy chọn) Chọn ghế: Flight `POST /internal/seats/hold`.
 5. Thanh toán VNPay → IPN → `payment.succeeded` → Booking `CONFIRMED`, sinh số vé → `booking.confirmed` → Flight chốt `SOLD`, Notification gửi email.
-6. Thất bại hoặc hết 15 phút → `EXPIRED` → `booking.expired` → Flight nhả chỗ và ghế (**bù trừ**). Thanh toán đến trễ sau khi đã `EXPIRED` → `booking.payment_late` → Payment hoàn 100%.
+6. Thất bại hoặc hết 15 phút → `EXPIRED` → `booking.expired` → Flight nhả chỗ và ghế (**bù trừ**). Tiền về khi booking đã `EXPIRED` (hoặc sai số tiền) → `booking.payment_rejected` → Payment hoàn đúng số tiền đó.
 
 **Trạng thái booking:** `PENDING_PAYMENT → CONFIRMED → CHECKED_IN → COMPLETED`, nhánh phụ `CANCELLED / EXPIRED / REFUNDED`.
 
 ### 3.3 Quy tắc nghiệp vụ
 - **Hành khách:** tối đa 9 (ADT + CHD), ít nhất 1 ADT, INF ≤ ADT. ADT ≥ 12, CHD 2–11, INF từ 7 ngày đến dưới 2 tuổi. Tuổi ADT/CHD tính tại ngày bay **chặng đầu tiên**; tuổi INF tính tại ngày bay **từng chặng** (theo Vietnam Airlines). INF không có ghế, không check-in riêng.
 - **Giá vé** = `giá gói × hệ số khách` + thuế/phí mỗi khách + dịch vụ bổ trợ + phí ghế − voucher. Booking lưu **snapshot** giá và fare rule tại thời điểm đặt.
-  - Hệ số khách: **ADT 1.0, CHD 0.9, INF 0.1**, theo quy định chặng nội địa của Vietnam Airlines (chặng quốc tế CHD là 0.75). Hệ số lưu trong cấu hình, không gắn cứng trong code.
+  - Phần `giá gói × hệ số khách + thuế/phí` chỉ do **flight-service** tính, dùng chung cho xem giá (UC09) và snapshot khi đặt (`FI1`). booking-service cộng phí ghế, dịch vụ bổ trợ và trừ voucher.
+  - Hệ số khách: **ADT 1.0, CHD 0.9, INF 0.1**, theo quy định chặng nội địa của Vietnam Airlines (chặng quốc tế CHD là 0.75). Hệ số lưu trong cấu hình của flight-service, không gắn cứng trong code.
   - Hệ số chỉ áp cho **giá vé gốc**; thuế/phí tính riêng theo từng loại khách.
 - **Gói giá mẫu** (seed):
 
@@ -199,18 +207,21 @@ Chi tiết đầy đủ nằm ở [ARCHITECTURE.md](ARCHITECTURE.md): sơ đồ 
 ## 4. Thiết kế dữ liệu (database per service)
 | Service | Bảng chính |
 |---|---|
-| auth | `users`, `refresh_tokens`, `saved_passengers` (P2) |
-| flight | `airports`, `airlines`, `aircrafts`(seat_layout), `flights`, `cabin_inventory`(flight_id, cabin, total, held, sold), `fare_families`(code, cabin, name, carry_on_kg, checked_kg, changeable, change_fee, refundable, refund_fee_pct, free_seat_selection), `flight_fares`(flight_id, fare_family_id, price), `flight_seats`(flight_id, seat_no, cabin, seat_type STANDARD/FRONT/EXIT, extra_fee, status, hold_ref, hold_expires_at), `ancillary_catalog`(type BAGGAGE/MEAL, code, name, price) |
-| booking | `bookings`(id, pnr UNIQUE, user_id, status, contact_email, contact_phone, total_amount, expires_at, created_at), `booking_segments`(booking_id, flight_id, direction OUT/IN, fare snapshot, flight snapshot), `passengers`(booking_id, type, full_name, dob, gender, id_number), `passenger_segments`(passenger_id, segment_id, seat_no, seat_fee, ticket_no, checked_in_at, boarding_pass_no), `booking_ancillaries`(passenger_segment_id, type, code, price), `vouchers` (P3), `booking_changes` (P3) |
-| payment | `payments`(booking_id, amount, purpose BOOKING/CHANGE, status, vnp_txn_ref, ...), `refunds`(payment_id, amount, reason, status) |
+| auth | `users`, `refresh_tokens`, `saved_passengers` (P2), `password_resets` (P3) |
+| flight | `airports`, `airlines`, `aircrafts`(seat_layout), `flights`, `cabin_inventory`(flight_id, cabin, total, held, sold), `inventory_holds`(hold_ref, flight_id, cabin, quantity, status HELD/SOLD/RELEASED, hold_until), `fare_families`(code, cabin, name, carry_on_kg, checked_kg, changeable, change_fee, refundable, refund_fee_pct, free_seat_selection), `flight_fares`(flight_id, fare_family_id, price), `flight_seats`(flight_id, seat_no, cabin, seat_type STANDARD/FRONT/EXIT, extra_fee, status, hold_ref, hold_expires_at), `ancillary_catalog`(type BAGGAGE/MEAL, code, name, price) |
+| booking | `bookings`(id, pnr UNIQUE, user_id, status, contact_email, contact_phone, total_amount, expires_at, created_at), `booking_segments`(booking_id, flight_id, direction OUT/IN, fare snapshot, flight snapshot), `passengers`(booking_id, type, full_name, dob, gender, id_number), `passenger_segments`(passenger_id, segment_id, seat_no, seat_fee, ticket_no, checked_in_at, boarding_pass_no), `booking_ancillaries`(passenger_segment_id, type, code, price), `vouchers` (P3), `booking_changes` (P3), `outbox` |
+| payment | `payments`(booking_id, change_id, amount, purpose BOOKING/CHANGE, status, vnp_txn_ref, ...), `refunds`(payment_id, amount, reason, status), `outbox` |
 | notification | `notification_logs` |
+
+- Mỗi service một container PostgreSQL riêng; tham chiếu sang service khác chỉ lưu ID, không có khóa ngoại xuyên database.
+- `outbox`(id, event_type, payload, created_at, published_at): event chờ đẩy sang RabbitMQ, ghi cùng transaction với dữ liệu nghiệp vụ.
 
 ## 5. Công nghệ & cấu trúc repo
 - Monorepo NestJS (`apps/<service>` + `libs/common`), Prisma/TypeORM + PostgreSQL, Redis, RabbitMQ.
 - Swagger cho từng service; JWT + RBAC tại Gateway.
 - Monitoring: `@willsoto/nestjs-prometheus`, Prometheus, Grafana.
 - Email: Nodemailer + **Gmail SMTP thật** (App Password, khai báo trong `.env`, không commit). Không dùng công cụ giả lập như Mailpit/Mailtrap.
-- Deploy: Docker Compose + ngrok. Test: Jest (có unit test tính tiền hoàn, phí ghế, tiền đổi chuyến) + Postman/Newman.
+- Deploy: Docker Compose (6 service, 5 PostgreSQL, Redis, RabbitMQ, Prometheus, Grafana, `web` nginx chứa bản build FE) + ngrok trỏ vào `web`. Danh sách container và cổng: [ARCHITECTURE.md §1.1](ARCHITECTURE.md#11-thành-phần-triển-khai-docker-compose). Test: Jest (có unit test tính tiền hoàn, phí ghế, tiền đổi chuyến) + Postman/Newman.
 - FE: React + Vite theo bản thiết kế Claude Design.
 
 ## 6. Lộ trình 4 tuần
@@ -225,7 +236,7 @@ Chi tiết đầy đủ nằm ở [ARCHITECTURE.md](ARCHITECTURE.md): sơ đồ 
 
 ## 7. Đối chiếu tiêu chí chấm
 - **Phân tích & thiết kế:** nghiệp vụ có cơ sở thực tế (gói giá, dịch vụ bổ trợ, check-in), trích dẫn nguồn trong báo cáo.
-- **Kiến trúc microservice:** 5 service + gateway, database per service, REST + RabbitMQ, saga có bù trừ. Sơ đồ, lý do chia service, ma trận giao tiếp và sequence diagram ở [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Kiến trúc microservice:** 5 service + gateway, database per service, REST + RabbitMQ, saga choreography có bù trừ, outbox. Sơ đồ, thành phần triển khai, lý do chia service, ánh xạ use case sang service, ma trận giao tiếp và sequence diagram ở [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Chức năng & nghiệp vụ:** đủ vòng đời đặt → thanh toán → check-in → hoàn/đổi.
 - **Bảo mật:** JWT access/refresh, RBAC, rate limit, xác minh chữ ký VNPay.
 - **Monitoring & deploy:** Prometheus + Grafana, Docker Compose, ngrok.

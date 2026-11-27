@@ -1,14 +1,15 @@
 # Danh sách API Endpoint – Hệ thống đặt vé máy bay
 
-Tài liệu này liệt kê toàn bộ endpoint dùng cho báo cáo. Nghiệp vụ chi tiết của từng endpoint xem trong [USE_CASES.md](USE_CASES.md); kiến trúc tổng thể xem trong [PLAN.md](PLAN.md).
+Tài liệu này liệt kê toàn bộ endpoint dùng cho báo cáo. Nghiệp vụ chi tiết của từng endpoint xem trong [USE_CASES.md](USE_CASES.md); kiến trúc tổng thể và lý do chọn REST hay event xem trong [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 1. Quy ước chung
 
 | Hạng mục | Quy ước |
 |---|---|
-| Điểm vào | Mọi request từ FE đều đi qua **API Gateway** (`:3000`), dạng `https://<ngrok-domain>/api/...` |
+| Điểm vào | Mọi request từ FE có dạng `https://<ngrok-domain>/api/...`, đi qua ngrok → `web` (nginx) → **API Gateway** (`:3000`) |
 | Endpoint nội bộ | Prefix `/internal/...`: chỉ gọi giữa các service trong mạng Docker, Gateway **không** public. Bắt buộc header `X-Internal-Key` |
-| Xác thực | Header `Authorization: Bearer <accessToken>`. Gateway verify JWT, rồi chuyển tiếp `x-user-id` và `x-user-role` cho service phía sau |
+| Xác thực | Header `Authorization: Bearer <accessToken>`. Gateway verify JWT bằng public key của auth-service (RS256), rồi chuyển tiếp `x-user-id` và `x-user-role` cho service phía sau |
+| Header nội bộ | Gateway xóa `x-user-id`, `x-user-role`, `x-internal-key` nếu client tự gửi, rồi mới gắn giá trị của mình |
 | Phân quyền | Mọi đường dẫn `/api/admin/**` yêu cầu `role=ADMIN`, kiểm tra ngay tại Gateway |
 | Định dạng | JSON; thời gian theo ISO-8601 (UTC); tiền là số nguyên VND |
 | Phân trang | `?page=1&limit=20`. Response trả về `{ data: [...], meta: { page, limit, total } }` |
@@ -35,9 +36,9 @@ Tài liệu này liệt kê toàn bộ endpoint dùng cho báo cáo. Nghiệp v�
 |---|---|
 | Public | Không cần đăng nhập |
 | User | Đã đăng nhập, mọi role |
-| Owner | Đã đăng nhập và là chủ của tài nguyên |
-| Admin | Đã đăng nhập với role ADMIN |
-| Lookup | Có `lookupToken` cấp từ UC32, gửi qua header `X-Lookup-Token` |
+| Owner | Đã đăng nhập và là chủ của tài nguyên (service tự so `user_id` với `x-user-id`) |
+| Admin | Đã đăng nhập với role ADMIN (Gateway kiểm tra) |
+| Lookup | Có `lookupToken` cấp từ UC32, gửi qua header `X-Lookup-Token`. booking-service ký và tự verify; Gateway cho qua không bắt JWT |
 | VNPay | Lời gọi từ VNPay, xác thực bằng chữ ký HMAC |
 | Internal | Chỉ gọi giữa các service |
 
@@ -126,9 +127,9 @@ Endpoint vận hành có ở **mọi service**:
 ### 4.3 Internal (booking-service gọi)
 | # | Method | Endpoint | Mô tả | UC |
 |---|---|---|---|---|
-| FI1 | GET | `/internal/flights/:id/fares/:fareCode` | Snapshot chuyến bay, giá gói và fare rule | UC14 |
-| FI2 | POST | `/internal/inventory/hold` | Giữ N chỗ của khoang trên các chặng (all-or-nothing, TTL 15 phút) | UC15 |
-| FI3 | POST | `/internal/inventory/release` | Nhả chỗ và ghế theo `holdRef` (bước bù trừ) | UC14, UC19 |
+| FI1 | GET | `/internal/flights/:id/fares/:fareCode` | Snapshot chuyến bay, fare rule và giá vé theo từng loại khách ADT/CHD/INF (flight đã áp hệ số và thuế/phí) | UC14 |
+| FI2 | POST | `/internal/inventory/hold` | Body `{holdRef, holdUntil, items[{flightId, cabin, quantity}]}`. Giữ chỗ all-or-nothing đến `holdUntil` (= `expires_at` của booking + 5 phút), ghi `inventory_holds` | UC15 |
+| FI3 | POST | `/internal/inventory/release` | Nhả chỗ và ghế theo `holdRef` (bù trừ khi lưu booking lỗi). Hết hạn và hủy vé thì dùng event, không gọi endpoint này | UC14 |
 | FI4 | POST | `/internal/seats/hold` | Giữ ghế cụ thể cho booking | UC10 |
 | FI5 | POST | `/internal/seats/auto-assign` | Tự gán ghế khi check-in | UC21 |
 | FI6 | POST | `/internal/ancillaries/quote` | Báo giá dịch vụ bổ trợ theo danh sách mã | UC31 |
@@ -151,7 +152,7 @@ Endpoint vận hành có ở **mọi service**:
 | B11 | GET | `/api/bookings/:id/boarding-pass` | Owner / Lookup | Boarding pass | UC21 | P2 |
 | B12 | POST | `/api/bookings/:id/voucher` | Owner | Áp mã giảm giá | UC16 | P3 |
 | B13 | GET | `/api/bookings/:id/change-quote?newFlightId=` | Owner | Báo giá đổi chuyến (chênh lệch + phí) | UC33 | P3 |
-| B14 | POST | `/api/bookings/:id/change` | Owner | Đổi chuyến (tạo payment `purpose=CHANGE`) | UC33 | P3 |
+| B14 | POST | `/api/bookings/:id/change` | Owner | Đổi chuyến: giữ chỗ chuyến mới, tạo yêu cầu đổi chờ thanh toán, trả `changeId` (FE thanh toán qua P1) | UC33 | P3 |
 
 ### 5.2 Admin
 | # | Method | Endpoint | Quyền | Mô tả | UC | Ưu tiên |
@@ -165,12 +166,13 @@ Endpoint vận hành có ở **mọi service**:
 | # | Method | Endpoint | Mô tả | UC |
 |---|---|---|---|---|
 | BI1 | GET | `/internal/bookings/:id` | Trạng thái, chủ booking, `total_amount`, `expires_at` | UC23 |
+| BI2 | GET | `/internal/bookings/:id/changes/:changeId` | Trạng thái, chủ booking, số tiền phải trả và hạn thanh toán của yêu cầu đổi chuyến (P3) | UC33 |
 
 ## 6. payment-service (`:3004`)
 
 | # | Method | Endpoint | Quyền | Mô tả | UC | Ưu tiên |
 |---|---|---|---|---|---|:-:|
-| P1 | POST | `/api/payments/vnpay` | Owner | Tạo URL thanh toán VNPay cho booking | UC23 | P1 |
+| P1 | POST | `/api/payments/vnpay` | Owner | Tạo URL thanh toán VNPay. Body `{bookingId}`, hoặc `{bookingId, changeId}` khi trả tiền đổi chuyến | UC23 | P1 |
 | P2 | GET | `/api/payments/vnpay/ipn` | VNPay | IPN server-to-server: verify chữ ký, cập nhật giao dịch, phát event | UC24 | P1 |
 | P3 | GET | `/api/payments/vnpay/return` | Public | Verify tham số return URL để FE hiển thị kết quả | UC24 | P1 |
 | P4 | GET | `/api/payments/me` | User | Lịch sử giao dịch của tôi | UC26 | P2 |
@@ -195,22 +197,44 @@ notification-service chủ yếu **consume event**, không có API cho người 
 
 ## 8. Danh sách Event (RabbitMQ)
 
-| Event | Publisher | Consumer | Payload chính | UC |
-|---|---|---|---|---|
-| `booking.created` | booking | notification | bookingId, expiresAt, contact | UC14 |
-| `booking.confirmed` | booking | flight, notification | bookingId, pnr, segments, passengers, seats, contact | UC20 |
-| `booking.expired` | booking | flight | bookingId (holdRef) | UC19 |
-| `booking.cancelled` | booking | flight, payment, notification | bookingId, refundAmount, reason | UC18 |
-| `booking.payment_late` | booking | payment | bookingId, paymentId | UC19 |
-| `booking.checked_in` | booking | notification | bookingId, boardingPasses | UC21 |
-| `payment.succeeded` | payment | booking | bookingId, paymentId, amount, paidAt | UC24 |
-| `payment.failed` | payment | booking | bookingId, paymentId, reason | UC24 |
-| `payment.refunded` | payment | booking, notification | bookingId, refundId, amount | UC18, UC25 |
-| `flight.status_changed` | flight | booking, notification | flightId, oldStatus, newStatus, newDepartAt | UC12, UC28 |
+| Event | Publisher | Consumer | Payload chính | Bên nhận làm gì | UC |
+|---|---|---|---|---|---|
+| `booking.created` | booking | notification | bookingId, pnr, expiresAt, totalAmount, contact | Email giữ chỗ thành công và hạn thanh toán | UC14 |
+| `booking.confirmed` | booking | flight, notification | bookingId, pnr, segments, passengers, seats, ticketNos, contact | flight: chỗ và ghế đang giữ thành `SOLD`; notification: email e-ticket | UC20, UC27 |
+| `booking.expired` | booking | flight | bookingId, holdRef | Nhả chỗ và ghế theo `holdRef` | UC19 |
+| `booking.cancelled` | booking | flight, payment, notification | bookingId, pnr, reason (`CUSTOMER` / `FLIGHT_CANCELLED` / `SELL_FAILED`), refundAmount, contact | flight: trả chỗ; payment: hoàn tiền nếu refundAmount > 0; notification: email hủy | UC18, UC12 |
+| `booking.payment_rejected` | booking | payment | bookingId, paymentId, amount, reason (`LATE` / `AMOUNT_MISMATCH`) | Hoàn đúng `amount` qua VNPay | UC19, UC24 |
+| `booking.refunded` | booking | notification | bookingId, pnr, amount, contact | Email đã hoàn tiền | UC18, UC25 |
+| `booking.schedule_changed` | booking | notification | bookingId, pnr, flightId, oldDepartAt, newDepartAt, contact | Email giờ bay mới | UC28 |
+| `booking.checked_in` | booking | notification | bookingId, pnr, boardingPasses, contact | Email boarding pass | UC21 |
+| `booking.checkin_opened` (P3) | booking | notification | bookingId, pnr, segment, contact | Email nhắc check-in | UC29 |
+| `booking.changed` (P3) | booking | flight, notification | bookingId, pnr, oldFlightId, newHoldRef, segment, contact | flight: nhả chỗ chuyến cũ, chốt chỗ chuyến mới; notification: email vé mới | UC33 |
+| `payment.succeeded` | payment | booking | bookingId, paymentId, purpose (`BOOKING` / `CHANGE`), changeId, amount, paidAt | Xác nhận nếu booking còn chờ thanh toán và đúng số tiền; ngược lại phát `booking.payment_rejected` | UC24 |
+| `payment.failed` | payment | booking | bookingId, paymentId, reason | Giữ `PENDING_PAYMENT` để khách thử lại đến khi hết hạn | UC24 |
+| `payment.refunded` | payment | booking | bookingId, paymentId, refundId, amount | Ghi nhận đã hoàn (`CANCELLED` → `REFUNDED`), phát `booking.refunded` | UC18, UC25 |
+| `flight.status_changed` | flight | booking | flightId, oldStatus, newStatus, newDepartAt | `DELAYED`: cập nhật giờ bay, phát `booking.schedule_changed`; `CANCELLED`: hủy và hoàn 100% | UC12, UC28 |
+| `flight.sell_failed` (P3) | flight | booking | bookingId (holdRef), flightId | Hủy booking, hoàn 100% (hiếm: hold đã bị lưới an toàn nhả và chuyến hết chỗ) | UC20 |
+| `auth.password_reset_requested` (P3) | auth | notification | email, fullName, otp, expiresAt | Email OTP; không ghi OTP vào log | UC05 |
 
-- **Exchange:** `flight-booking.events` (kiểu topic).
+- **Exchange:** `flight-booking.events` (kiểu topic). Routing key là tên event; tiền tố là service phát (`booking.*`, `payment.*`, `flight.*`, `auth.*`).
 - **Queue:** mỗi consumer có queue riêng, ví dụ `notification.booking.confirmed`.
 - **Dead-letter:** mỗi queue gắn với DLQ `*.dlq`.
+- **Phát event qua outbox:** event được ghi vào bảng `outbox` cùng transaction với thay đổi dữ liệu, rồi tác vụ relay mới đẩy sang RabbitMQ (bắt buộc ở booking và payment). Vì giao *ít nhất một lần* nên consumer phải idempotent.
+- **notification chỉ nghe event có sẵn người nhận** (`contact` hoặc `email`), nên không nghe `flight.status_changed` và `payment.refunded`; booking phát lại các event đó kèm người nhận.
+
+**Định dạng chung của mọi event:**
+
+```json
+{
+  "eventId": "0b6f...",
+  "type": "booking.confirmed",
+  "occurredAt": "2026-12-01T08:00:00Z",
+  "correlationId": "c0a8...",
+  "data": { "bookingId": "...", "pnr": "K7XQ2M" }
+}
+```
+
+`correlationId` lấy từ request gốc (header `x-correlation-id`), nên log của mọi service theo cùng một mã kể cả ở các bước bất đồng bộ.
 
 ## 9. Thống kê
 
@@ -218,10 +242,10 @@ notification-service chủ yếu **consume event**, không có API cho người 
 |---|:-:|:-:|:-:|:-:|
 | auth | 11 | 4 | 0 | 15 |
 | flight | 5 | 15 | 6 | 26 |
-| booking | 14 | 4 | 1 | 19 |
+| booking | 14 | 4 | 2 | 20 |
 | payment | 5 | 4 | 0 | 9 |
 | notification | 0 | 2 | 0 | 2 |
-| **Tổng** | **35** | **29** | **7** | **71** |
+| **Tổng** | **35** | **29** | **8** | **72** |
 
 - Số đếm theo dòng trong bảng; một dòng có thể gom 2 method trên cùng một path.
 - Theo mức ưu tiên:
@@ -230,4 +254,4 @@ notification-service chủ yếu **consume event**, không có API cho người 
   |---|:-:|---|
   | **P1** | 33 | A1–A4, F1–F4, F6–F17, FI1–FI4, B1–B4, B6, BI1, P1–P3 |
   | **P2** | 31 | Phần còn lại, trừ P3 |
-  | **P3** | 7 | A10–A11, B12–B14, B18, N2 |
+  | **P3** | 8 | A10–A11, B12–B14, B18, BI2, N2 |
