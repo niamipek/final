@@ -1,0 +1,68 @@
+# Luật cảnh báo. Xem trạng thái tại Prometheus → Alerts (http://localhost:9090/alerts) và trên dashboard Grafana.
+groups:
+  - name: availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job="services"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} không phản hồi /metrics"
+          description: "Prometheus không scrape được {{ $labels.service }} hơn 1 phút."
+
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_request_duration_seconds_count{status_code=~"5.."}[5m]))
+            / clamp_min(sum by (service) (rate(http_request_duration_seconds_count[5m])), 0.001) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} trả lỗi 5xx > 5%"
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} p95 thời gian phản hồi > 1s"
+
+      - alert: UpstreamUnavailable
+        expr: increase(gateway_rejected_total{reason="upstream_error"}[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Gateway không gọi được service phía sau (503)"
+
+  - name: business
+    rules:
+      - alert: DeadLetterMessages
+        expr: sum by (queue) (rabbitmq_queue_messages{queue=~".*\\.dlq"}) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Có {{ $value }} message trong {{ $labels.queue }}"
+          description: "Consumer xử lý lỗi 3 lần; kiểm tra log theo correlation-id và đẩy lại message khi đã sửa."
+
+      - alert: RefundFailed
+        expr: increase(refunds_total{status="failed"}[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Có khoản hoàn tiền thất bại, admin cần xử lý lại (P8)"
+
+      - alert: EmailFailed
+        expr: increase(emails_total{status="failed"}[15m]) > 3
+        labels: { severity: info }
+        annotations:
+          summary: "Nhiều email gửi lỗi trong 15 phút (kiểm tra SMTP / App Password)"
+
+      - alert: VnpayInvalidSignature
+        expr: increase(vnpay_ipn_total{code="97"}[10m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "IPN sai chữ ký: kiểm tra VNPAY_HASH_SECRET hoặc request giả mạo"
+
+      - alert: RateLimitSpike
+        expr: sum(increase(gateway_rejected_total{reason="rate_limited"}[5m])) > 50
+        labels: { severity: info }
+        annotations:
+          summary: "Nhiều request bị rate limit (có thể dò mật khẩu / dò PNR)"

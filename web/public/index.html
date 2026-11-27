@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flight Booking</title>
+  <style>
+    :root { --bg: #f3f4f6; --card: #fff; --text: #111827; --muted: #6b7280; --primary: #0b5ed7; --border: #e5e7eb; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0f172a; --card: #1e293b; --text: #f1f5f9; --muted: #94a3b8; --primary: #60a5fa; --border: #334155; } }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 640px; margin: 48px auto; padding: 0 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    p { color: var(--muted); margin: 0 0 16px; }
+    a { color: var(--primary); }
+    ul { padding-left: 20px; margin: 0; }
+    li { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="card">
+      <h1>✈ Flight Booking</h1>
+      <p>Hệ thống đặt vé máy bay (microservices). Giao diện React đang được phát triển; trong lúc chờ, dùng các đường dẫn sau.</p>
+      <ul>
+        <li><a href="/docs">Swagger API (qua API Gateway)</a></li>
+        <li><a href="/payment/result">Trang kết quả thanh toán VNPay</a> (VNPay redirect về đây)</li>
+      </ul>
+    </div>
+  </main>
+  <script>
+    // Return URL của VNPay: hiển thị kết quả đã được payment-service kiểm tra chữ ký
+    if (location.pathname === '/payment/result' && location.search) {
+      fetch('/api/payments/vnpay/return' + location.search)
+        .then((r) => r.json())
+        .then((r) => {
+          const card = document.querySelector('.card');
+          const ok = r.success;
+          card.innerHTML = '<h1>' + (ok ? '✅ Thanh toán thành công' : '❌ Thanh toán chưa thành công') + '</h1>' +
+            '<p>' + (r.message || '') + '</p>' +
+            (r.payment ? '<p>PNR <b>' + r.payment.pnr + '</b> · ' + Number(r.payment.amount).toLocaleString('vi-VN') + ' đ</p>' : '') +
+            '<p><a href="/">Về trang chủ</a></p>';
+        })
+        .catch(() => {});
+    }
+  </script>
+</body>
+</html>
