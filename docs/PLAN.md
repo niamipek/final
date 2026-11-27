@@ -35,8 +35,7 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 ### 2. Tìm kiếm chuyến bay
 | ID | Use Case | Actor | Ưu tiên |
 |---|---|---|:-:|
-| UC07 | Tìm chuyến bay một chiều/khứ hồi theo điểm đi/đến, ngày, số khách ADT/CHD/INF, khoang; trả về giá thấp nhất mỗi chuyến | Guest/Customer | P1 |
-| UC08 | Lọc/sắp xếp theo giá, giờ cất cánh, hãng, thời gian bay | Guest/Customer | P2 |
+| UC07 | Tìm chuyến bay một chiều/khứ hồi theo điểm đi/đến, ngày, số khách ADT/CHD/INF, khoang; trả về giá thấp nhất mỗi chuyến; lọc/sắp xếp kết quả theo giá, giờ cất cánh, hãng, thời gian bay | Guest/Customer | P1 |
 | UC09 | Xem chi tiết chuyến bay và **giá gói** | Guest/Customer | P1 |
 
 ### 3. Check-in trực tuyến
@@ -94,7 +93,7 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 | UC22 | Quản lý booking toàn hệ thống | Admin | P2 |
 | UC30 | Dashboard: doanh thu (vé + dịch vụ bổ trợ), số vé bán, tỉ lệ lấp đầy | Admin | P2 |
 
-**Tổng cộng 34 UC: 17 P1, 13 P2, 4 P3.**
+**Tổng cộng 33 UC: 17 P1, 12 P2, 4 P3.** Mã UC08 bỏ trống: lọc/sắp xếp không phải mục tiêu riêng của actor mà là thao tác trên kết quả tìm kiếm, nên đã gộp vào UC07 (luồng thay thế).
 
 > Use case không có người khởi động trực tiếp (giữ chỗ, xuất vé, gửi email, hoàn tiền) ghi actor là **actor của use case gốc** kèm quan hệ «include»/«extend», khớp với sơ đồ use case. Hệ thống không bao giờ là actor của chính nó.
 
@@ -109,6 +108,8 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 ---
 
 ## 3. Kiến trúc Microservices
+Chi tiết đầy đủ nằm ở [ARCHITECTURE.md](ARCHITECTURE.md): sơ đồ kiến trúc, lý do chia service, dữ liệu mỗi service sở hữu, ma trận giao tiếp, xử lý lỗi và 4 sequence diagram. Phần dưới đây là tóm tắt.
+
 ```
           React FE
              │  HTTPS (ngrok)
@@ -119,7 +120,7 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
    ▼        ▼        ▼         ▼            ▼
  Auth    Flight   Booking   Payment    Notification
  (PG)    (PG)     (PG)      (PG)       (PG)
-                    │ Redis (lock giữ chỗ/ghế, cache tìm kiếm)
+         │ Redis (lock giữ chỗ/ghế, cache tìm kiếm)
    ─────────── RabbitMQ (event bus) ───────────
    Prometheus ← /metrics của mọi service → Grafana
 ```
@@ -137,17 +138,8 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 - **REST đồng bộ** (cần câu trả lời ngay):
   - Booking → Flight: snapshot giá + fare rule; giữ/nhả chỗ và ghế; tra danh mục dịch vụ bổ trợ.
   - Payment → Booking: kiểm tra booking và số tiền.
-- **RabbitMQ bất đồng bộ** (báo tin "việc này đã xảy ra", ai quan tâm thì tự xử lý). Exchange `flight-booking.events` (topic):
-
-| Event | Publisher | Consumer |
-|---|---|---|
-| `booking.created` | Booking | Notification |
-| `payment.succeeded` / `payment.failed` | Payment | Booking |
-| `booking.confirmed` | Booking | Flight (chỗ/ghế → SOLD), Notification (gửi e-ticket) |
-| `booking.cancelled` / `booking.expired` | Booking | Flight (nhả), Payment (hoàn theo số tiền Booking đã tính) |
-| `booking.checked_in` | Booking | Notification (gửi boarding pass) |
-| `flight.status_changed` | Flight | Booking (hủy/hoàn 100% nếu chuyến bị hủy), Notification |
-
+- **RabbitMQ bất đồng bộ** (báo tin "việc này đã xảy ra", ai quan tâm thì tự xử lý). Exchange `flight-booking.events` (topic), mỗi queue có DLQ. Danh sách event và bên nhận: [API_ENDPOINTS.md §8](API_ENDPOINTS.md#8-danh-sách-event-rabbitmq); lý do chọn REST hay event cho từng cặp service: [ARCHITECTURE.md §3](ARCHITECTURE.md#3-giao-tiếp-giữa-các-service).
+- Chiều gọi REST chỉ đi một hướng `payment → booking → flight`, không có vòng; flight, auth, notification không gọi REST sang service nào.
 - **Xử lý lỗi:** format lỗi chung; timeout + retry khi gọi REST; dead-letter queue (DLQ) cho message xử lý lỗi nhiều lần; idempotency cho IPN và consumer; outbox pattern (P3).
 
 ### 3.2 Saga đặt vé (choreography)
@@ -156,7 +148,7 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 3. Booking sinh PNR, lưu `PENDING_PAYMENT` → publish `booking.created`.
 4. (Tùy chọn) Chọn ghế: Flight `POST /internal/seats/hold`.
 5. Thanh toán VNPay → IPN → `payment.succeeded` → Booking `CONFIRMED`, sinh số vé → `booking.confirmed` → Flight chốt `SOLD`, Notification gửi email.
-6. Thất bại hoặc hết 15 phút → `EXPIRED` → Flight nhả chỗ và ghế (**bù trừ**).
+6. Thất bại hoặc hết 15 phút → `EXPIRED` → `booking.expired` → Flight nhả chỗ và ghế (**bù trừ**). Thanh toán đến trễ sau khi đã `EXPIRED` → `booking.payment_late` → Payment hoàn 100%.
 
 **Trạng thái booking:** `PENDING_PAYMENT → CONFIRMED → CHECKED_IN → COMPLETED`, nhánh phụ `CANCELLED / EXPIRED / REFUNDED`.
 
@@ -209,7 +201,7 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 |---|---|
 | auth | `users`, `refresh_tokens`, `saved_passengers` (P2) |
 | flight | `airports`, `airlines`, `aircrafts`(seat_layout), `flights`, `cabin_inventory`(flight_id, cabin, total, held, sold), `fare_families`(code, cabin, name, carry_on_kg, checked_kg, changeable, change_fee, refundable, refund_fee_pct, free_seat_selection), `flight_fares`(flight_id, fare_family_id, price), `flight_seats`(flight_id, seat_no, cabin, seat_type STANDARD/FRONT/EXIT, extra_fee, status, hold_ref, hold_expires_at), `ancillary_catalog`(type BAGGAGE/MEAL, code, name, price) |
-| booking | `bookings`(id, pnr UNIQUE, user_id, status, contact_email, contact_phone, total_amount, expires_at, created_at), `booking_segments`(booking_id, flight_id, direction OUT/IN, fare snapshot, flight snapshot), `passengers`(booking_id, type, full_name, dob, gender, id_number), `passenger_segments`(passenger_id, segment_id, seat_no, seat_fee, ticket_no, checked_in_at, boarding_pass_no), `booking_ancillaries`(passenger_segment_id, type, code, price), `booking_changes` (P3) |
+| booking | `bookings`(id, pnr UNIQUE, user_id, status, contact_email, contact_phone, total_amount, expires_at, created_at), `booking_segments`(booking_id, flight_id, direction OUT/IN, fare snapshot, flight snapshot), `passengers`(booking_id, type, full_name, dob, gender, id_number), `passenger_segments`(passenger_id, segment_id, seat_no, seat_fee, ticket_no, checked_in_at, boarding_pass_no), `booking_ancillaries`(passenger_segment_id, type, code, price), `vouchers` (P3), `booking_changes` (P3) |
 | payment | `payments`(booking_id, amount, purpose BOOKING/CHANGE, status, vnp_txn_ref, ...), `refunds`(payment_id, amount, reason, status) |
 | notification | `notification_logs` |
 
@@ -224,7 +216,7 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 ## 6. Lộ trình 4 tuần
 | Tuần | Mục tiêu |
 |---|---|
-| **1** | Tài liệu: Use Case diagram, đặc tả P1, ERD, sequence diagram đặt vé và check-in. Dựng monorepo + hạ tầng Docker. Thiết kế FE theo 6 bước §2.1 |
+| **1** | Tài liệu: Use Case diagram, đặc tả P1, kiến trúc + sequence diagram (đã xong, [ARCHITECTURE.md](ARCHITECTURE.md)), ERD. Dựng monorepo + hạ tầng Docker. Thiết kế FE theo 6 bước §2.1 |
 | **2** | Auth, Gateway, Flight: CRUD, gói giá + fare rule, tìm kiếm một chiều/khứ hồi, tồn chỗ, sơ đồ ghế, giữ/nhả. Seed dữ liệu |
 | **3** | Booking (nhiều chặng, giữ chỗ, chọn ghế, saga, hết hạn, PNR, e-ticket), Payment VNPay, Notification. FE luồng đặt vé |
 | **4** | P2: dịch vụ bổ trợ, tra cứu PNR, hủy/hoàn, check-in online, delay/hủy chuyến, dashboard admin. Monitoring, ngrok, test, báo cáo, demo |
@@ -233,7 +225,7 @@ Use case được nhóm theo **mục tiêu của actor**, mỗi nhóm là một 
 
 ## 7. Đối chiếu tiêu chí chấm
 - **Phân tích & thiết kế:** nghiệp vụ có cơ sở thực tế (gói giá, dịch vụ bổ trợ, check-in), trích dẫn nguồn trong báo cáo.
-- **Kiến trúc microservice:** 5 service + gateway, database per service, REST + RabbitMQ, saga có bù trừ.
+- **Kiến trúc microservice:** 5 service + gateway, database per service, REST + RabbitMQ, saga có bù trừ. Sơ đồ, lý do chia service, ma trận giao tiếp và sequence diagram ở [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Chức năng & nghiệp vụ:** đủ vòng đời đặt → thanh toán → check-in → hoàn/đổi.
 - **Bảo mật:** JWT access/refresh, RBAC, rate limit, xác minh chữ ký VNPay.
 - **Monitoring & deploy:** Prometheus + Grafana, Docker Compose, ngrok.

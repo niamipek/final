@@ -1,6 +1,6 @@
 # Đặc tả Use Case – Hệ thống đặt vé máy bay
 
-> - Danh sách đầy đủ 34 use case xem tại [PLAN.md](PLAN.md#2-danh-sách-use-case). Nghiệp vụ được đối chiếu với Vietnam Airlines, Vietjet, Traveloka (nguồn ở cuối PLAN.md).
+> - Danh sách đầy đủ 33 use case xem tại [PLAN.md](PLAN.md#2-danh-sách-use-case). Nghiệp vụ được đối chiếu với Vietnam Airlines, Vietjet, Traveloka (nguồn ở cuối PLAN.md).
 > - File này đặc tả **tất cả UC P1** và các **UC P2 có nghiệp vụ phức tạp** (UC18, UC21, UC31, UC32), theo mẫu: Actor, Service phụ trách, Tiền điều kiện, Luồng chính, Ngoại lệ, Hậu điều kiện, API.
 > - Đường dẫn API là đường dẫn đi qua Gateway (`/api/...`). Các endpoint `/internal/...` chỉ gọi được giữa các service trong mạng Docker; Gateway không public các endpoint này.
 
@@ -22,7 +22,7 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
 | Trang | Use case tổng quát | Actor | Use case chi tiết |
 |:-:|---|---|---|
 | 1 | Quản lý tài khoản | Guest, Customer | UC01–UC05 |
-| 2 | Tìm kiếm chuyến bay | Guest | UC07–UC09 |
+| 2 | Tìm kiếm chuyến bay | Guest | UC07, UC09 |
 | 3 | Check-in trực tuyến | Guest, Customer | UC21, UC32 |
 | 4 | Đặt vé | Customer, Thời gian | UC10, UC14, UC15, UC17–UC19, UC31, UC33 |
 | 5 | Gửi thông báo | Thời gian (và gián tiếp qua UC12, UC20) | UC27–UC29 |
@@ -114,6 +114,10 @@ Sơ đồ use case nhóm theo **mục tiêu của actor**. Mỗi use case tổng
 
    Kết quả được cache trong Redis 60 giây.
 5. Nếu là khứ hồi: trả về hai danh sách `outbound` và `inbound`.
+
+**Luồng thay thế (lọc/sắp xếp, trước đây là UC08):**
+- A1. Trên trang kết quả, người dùng chọn tiêu chí lọc (hãng, khoảng giá, khung giờ cất cánh) hoặc sắp xếp (giá, giờ cất cánh, thời gian bay).
+- A2. FE gọi lại cùng API với tham số `airlines`, `minPrice`, `maxPrice`, `departFrom`, `departTo`, `sort`; hệ thống áp điều kiện lọc lên tập kết quả ở bước 3 rồi trả về như bước 4–5.
 
 **Ngoại lệ:**
 - Input sai → `400`.

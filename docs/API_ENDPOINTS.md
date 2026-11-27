@@ -87,7 +87,7 @@ Endpoint vận hành có ở **mọi service**:
 | # | Method | Endpoint | Quyền | Mô tả | UC | Ưu tiên |
 |---|---|---|---|---|---|:-:|
 | F1 | GET | `/api/airports` | Public | Danh sách sân bay (cho ô chọn điểm đi/đến) | UC07 | P1 |
-| F2 | GET | `/api/flights/search` | Public | Tìm chuyến một chiều/khứ hồi kèm lọc và sắp xếp (xem tham số bên dưới) | UC07, UC08 | P1 |
+| F2 | GET | `/api/flights/search` | Public | Tìm chuyến một chiều/khứ hồi kèm lọc và sắp xếp (xem tham số bên dưới) | UC07 | P1 |
 | F3 | GET | `/api/flights/:id` | Public | Chi tiết chuyến bay và giá gói; giá tạm tính khi truyền số khách | UC09 | P1 |
 | F4 | GET | `/api/flights/:id/seats` | User | Sơ đồ ghế và trạng thái ghế | UC10 | P1 |
 | F5 | GET | `/api/ancillaries?flightId=` | Public | Danh mục dịch vụ bổ trợ của chuyến | UC31 | P2 |
