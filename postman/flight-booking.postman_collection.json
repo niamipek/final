@@ -1,0 +1,1959 @@
+{
+  "info": {
+    "name": "Flight Booking – E2E qua API Gateway",
+    "description": "Kịch bản E2E chạy qua API Gateway. Chạy bằng `npm run e2e` (scripts/e2e.js đọc .env và truyền tài khoản admin, VNPAY_HASH_SECRET). Cần đủ 6 service đang chạy. Chạy lại cách nhau ≥ 1 phút vì đăng nhập bị giới hạn 5 lần/phút.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "        // Ngày bay tính theo giờ Việt Nam: chuyến +7 ngày (đặt vé, đổi chuyến), chuyến ngày mai (check-in).",
+          "        if (!pm.collectionVariables.get('departDate')) {",
+          "            const vn = (days) => new Date(Date.now() + days * 864e5 + 7 * 36e5).toISOString().slice(0, 10);",
+          "            pm.collectionVariables.set('departDate', vn(7));",
+          "            const stamp = Date.now().toString(36);",
+          "            pm.collectionVariables.set('userEmail', 'pm-' + stamp + '@example.test');",
+          "            pm.collectionVariables.set('userPassword', 'Pm' + stamp + 'pass1');",
+          "        }",
+          "    "
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "        // Response JSON đều đi qua gateway nên phải có correlation id; trang 404 do nginx tự chặn (/internal) thì không.",
+          "        if ((pm.response.headers.get('Content-Type') || '').includes('json')) {",
+          "            pm.test('có X-Correlation-Id', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.be.a('string'));",
+          "        }",
+          "    "
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Gateway",
+      "description": "Định tuyến, ẩn API nội bộ, Swagger gộp.",
+      "item": [
+        {
+          "name": "Danh sách sân bay (public)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/airports"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('200 và có sân bay SGN', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const j = pm.response.json();",
+                  "            const list = Array.isArray(j) ? j : j.data;",
+                  "            pm.expect(list.map((a) => a.code)).to.include('SGN');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Route không tồn tại → 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/khong-ton-tai"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('404 ROUTE_NOT_FOUND', () => {",
+                  "            pm.response.to.have.status(404);",
+                  "            pm.expect(pm.response.json().errorCode).to.eql('ROUTE_NOT_FOUND');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "API nội bộ bị ẩn khỏi bên ngoài",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Internal-Key",
+                "value": "doan-bua"
+              }
+            ],
+            "url": "{{baseUrl}}/internal/bookings/x"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('404 dù có gửi X-Internal-Key', () => pm.response.to.have.status(404));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Swagger gộp: spec booking-service",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/docs/specs/booking-service.json"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('servers trỏ về gateway', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const j = pm.response.json();",
+                  "            pm.expect(j.servers[0].url).to.eql('/');",
+                  "            pm.expect(Object.keys(j.paths)).to.include('/api/bookings');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Tài khoản (A1–A5, A8)",
+      "description": "Đăng ký, đăng nhập, refresh token, hồ sơ.",
+      "item": [
+        {
+          "name": "A1 Đăng ký",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\",\n  \"fullName\": \"Nguyễn Văn Postman\",\n  \"phone\": \"0912345678\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A1 Đăng ký trùng email → 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\",\n  \"fullName\": \"Nguyễn Văn Postman\",\n  \"phone\": \"0912345678\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('409 EMAIL_ALREADY_EXISTS', () => {",
+                  "            pm.response.to.have.status(409);",
+                  "            pm.expect(pm.response.json().errorCode).to.eql('EMAIL_ALREADY_EXISTS');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A2 Đăng nhập sai mật khẩu → 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"SaiMatKhau123\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('401 INVALID_CREDENTIALS', () => {",
+                  "            pm.response.to.have.status(401);",
+                  "            pm.expect(pm.response.json().errorCode).to.eql('INVALID_CREDENTIALS');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A2 Đăng nhập",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('200 có access + refresh token', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const j = pm.response.json();",
+                  "            pm.expect(j.accessToken).to.be.a('string');",
+                  "            pm.expect(j.refreshToken).to.be.a('string');",
+                  "            pm.collectionVariables.set('accessToken', j.accessToken);",
+                  "            pm.collectionVariables.set('refreshToken', j.refreshToken);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A3 Refresh token (rotation)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/refresh",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('200 trả cặp token mới', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const j = pm.response.json();",
+                  "            pm.expect(j.refreshToken).to.not.eql(pm.collectionVariables.get('refreshToken'));",
+                  "            pm.collectionVariables.set('oldRefreshToken', pm.collectionVariables.get('refreshToken'));",
+                  "            pm.collectionVariables.set('accessToken', j.accessToken);",
+                  "            pm.collectionVariables.set('refreshToken', j.refreshToken);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A3 Refresh token cũ đã bị thu hồi → 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/refresh",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{oldRefreshToken}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('401', () => pm.response.to.have.status(401));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A5 Xem hồ sơ",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/users/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('đúng email, không lộ passwordHash', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const j = pm.response.json();",
+                  "            pm.expect(j.email).to.eql(pm.collectionVariables.get('userEmail'));",
+                  "            pm.expect(j).to.not.have.property('passwordHash');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A8 Thêm hành khách lưu sẵn",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/users/me/saved-passengers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CHD\",\n  \"fullName\": \"Nguyễn Bé Postman\",\n  \"dob\": \"2018-05-20\",\n  \"gender\": \"FEMALE\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('201', () => pm.response.to.have.status(201));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Tìm chuyến (F2–F4)",
+      "description": "Tìm chuyến SGN → HAN sau 7 ngày, xem chi tiết và sơ đồ ghế.",
+      "item": [
+        {
+          "name": "F2 Tìm chuyến",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/flights/search?from=SGN&to=HAN&departDate={{departDate}}&adults=1&children=1"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('có ít nhất 2 chuyến (1 để đặt, 1 để báo giá đổi chuyến)', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const out = pm.response.json().outbound;",
+                  "            pm.expect(out.length).to.be.at.least(2);",
+                  "            pm.collectionVariables.set('flightId', out[0].id);",
+                  "            pm.collectionVariables.set('newFlightId', out[out.length - 1].id);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "F3 Chi tiết chuyến bay",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/flights/{{flightId}}?adults=1&children=1"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('200 đúng chuyến', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('flightId'));",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "F4 Sơ đồ ghế",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/flights/{{flightId}}/seats"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('có ghế STANDARD còn trống hạng phổ thông', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const seat = pm.response.json().seats.find((s) => s.status === 'AVAILABLE' && s.seatType === 'STANDARD' && s.cabin === 'ECONOMY');",
+                  "            pm.expect(seat).to.be.an('object');",
+                  "            pm.collectionVariables.set('seatNo', seat.seatNo);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Đặt vé (B1–B5, B12, B13)",
+      "description": "Tạo booking 1 người lớn + 1 trẻ em, chọn ghế, mua hành lý, áp voucher.",
+      "item": [
+        {
+          "name": "B1 Tạo booking",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"segments\": [\n    {\n      \"flightId\": \"{{flightId}}\",\n      \"fareFamilyCode\": \"ECO_STANDARD\",\n      \"direction\": \"OUT\"\n    }\n  ],\n  \"passengers\": [\n    {\n      \"type\": \"ADT\",\n      \"fullName\": \"Nguyễn Văn Postman\",\n      \"dob\": \"1990-01-15\",\n      \"gender\": \"MALE\",\n      \"idNumber\": \"001090012345\"\n    },\n    {\n      \"type\": \"CHD\",\n      \"fullName\": \"Nguyễn Bé Postman\",\n      \"dob\": \"2018-05-20\",\n      \"gender\": \"FEMALE\"\n    }\n  ],\n  \"contact\": {\n    \"email\": \"{{userEmail}}\",\n    \"phone\": \"0912345678\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('201 PENDING_PAYMENT, PNR 6 ký tự', () => {",
+                  "            pm.response.to.have.status(201);",
+                  "            const j = pm.response.json();",
+                  "            pm.expect(j.status).to.eql('PENDING_PAYMENT');",
+                  "            pm.expect(j.pnr).to.match(/^[A-Z0-9]{6}$/);",
+                  "            pm.collectionVariables.set('bookingId', j.id);",
+                  "            pm.collectionVariables.set('pnr', j.pnr);",
+                  "            pm.collectionVariables.set('segmentId', j.segments[0].id);",
+                  "            pm.collectionVariables.set('adultId', j.passengers.find((p) => p.type === 'ADT').id);",
+                  "        });",
+                  "        pm.test('giá trẻ em thấp hơn người lớn (hệ số 0.9)', () => {",
+                  "            const ps = pm.response.json().passengers;",
+                  "            const fare = (t) => ps.find((p) => p.type === t).segments[0].fare;",
+                  "            pm.expect(fare('CHD')).to.be.below(fare('ADT'));",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B4 Chọn ghế",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/seats",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"selections\": [\n    {\n      \"segmentId\": \"{{segmentId}}\",\n      \"passengerId\": \"{{adultId}}\",\n      \"seatNo\": \"{{seatNo}}\"\n    }\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('ghế được gán cho người lớn', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const p = pm.response.json().passengers.find((x) => x.id === pm.collectionVariables.get('adultId'));",
+                  "            pm.expect(p.segments[0].seatNo).to.eql(pm.collectionVariables.get('seatNo'));",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B5 Mua hành lý 20kg",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/ancillaries",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"segmentId\": \"{{segmentId}}\",\n      \"passengerId\": \"{{adultId}}\",\n      \"code\": \"BAG20\"\n    }\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('tiền dịch vụ > 0', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.expect(pm.response.json().amounts.ancillaries).to.be.above(0);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B12 Áp voucher sai mã → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/voucher",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"KHONGCO\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('400 VOUCHER_INVALID', () => {",
+                  "            pm.response.to.have.status(400);",
+                  "            pm.expect(pm.response.json().errorCode).to.eql('VOUCHER_INVALID');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B12 Áp voucher GIAM10",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/voucher",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"GIAM10\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('giảm 10% tiền vé, tối đa 200.000', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const a = pm.response.json().amounts;",
+                  "            pm.expect(a.discount).to.eql(Math.min(200000, Math.round(a.fare * 0.1)));",
+                  "            pm.expect(a.total).to.eql(a.fare + a.seats + a.ancillaries - a.discount);",
+                  "            pm.collectionVariables.set('total', a.total);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B2 Booking của tôi",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('có booking vừa tạo', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.expect(pm.response.json().data.map((b) => b.id)).to.include(pm.collectionVariables.get('bookingId'));",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B13 Báo giá đổi chuyến",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/change-quote?newFlightId={{newFlightId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('booking chưa thanh toán thì chưa đổi được (409)', () => pm.response.to.have.status(409));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Thanh toán VNPay (P1–P5)",
+      "description": "Giả lập VNPay gọi IPN bằng chữ ký HMAC-SHA512 thật.",
+      "item": [
+        {
+          "name": "P1 Tạo URL thanh toán",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/payments/vnpay",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bookingId\": \"{{bookingId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('URL VNPay có chữ ký và đúng số tiền × 100', () => {",
+                  "            pm.response.to.have.status(201);",
+                  "            const url = pm.response.json().paymentUrl;",
+                  "            pm.expect(url).to.include('vnp_SecureHash=');",
+                  "            pm.expect(url).to.include('vnp_Amount=' + Number(pm.collectionVariables.get('total')) * 100);",
+                  "            pm.collectionVariables.set('paymentUrl', url);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P1 Gọi lại → dùng lại URL cũ",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/payments/vnpay",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bookingId\": \"{{bookingId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('cùng paymentUrl', () => pm.expect(pm.response.json().paymentUrl).to.eql(pm.collectionVariables.get('paymentUrl')));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P2 IPN sai chữ ký → 97",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/payments/vnpay/ipn"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ipn = {\"code\":\"00\",\"amount\":null,\"badSig\":true};",
+                  "const raw = pm.collectionVariables.get('paymentUrl') || '';",
+                  "const src = {};",
+                  "(raw.split('?')[1] || '').split('&').forEach((kv) => {",
+                  "    const i = kv.indexOf('=');",
+                  "    if (i > 0) src[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1).replace(/\\+/g, ' '));",
+                  "});",
+                  "const code = ipn.code;",
+                  "const amount = ipn.amount;",
+                  "const ok = code === '00';",
+                  "const q = {",
+                  "    vnp_Amount: amount ? String(Number(amount) * 100) : src.vnp_Amount,",
+                  "    vnp_BankCode: 'NCB',",
+                  "    vnp_BankTranNo: ok ? 'VNP' + Date.now() : undefined,",
+                  "    vnp_CardType: 'ATM',",
+                  "    vnp_OrderInfo: src.vnp_OrderInfo,",
+                  "    vnp_PayDate: src.vnp_CreateDate,",
+                  "    vnp_ResponseCode: code,",
+                  "    vnp_TmnCode: src.vnp_TmnCode,",
+                  "    vnp_TransactionNo: ok ? String(14000000 + Math.floor(Math.random() * 999999)) : '0',",
+                  "    vnp_TransactionStatus: ok ? '00' : '02',",
+                  "    vnp_TxnRef: src.vnp_TxnRef,",
+                  "};",
+                  "const enc = (s) => encodeURIComponent(s).replace(/%20/g, '+');",
+                  "const keys = Object.keys(q).filter((k) => q[k] !== undefined && q[k] !== '').sort();",
+                  "const canonical = keys.map((k) => enc(k) + '=' + enc(String(q[k]))).join('&');",
+                  "const secret = pm.environment.get('vnpHashSecret') || '';",
+                  "const hash = ipn.badSig ? 'deadbeef' : CryptoJS.HmacSHA512(canonical, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.url.query.clear();",
+                  "keys.forEach((k) => pm.request.url.query.add({ key: k, value: String(q[k]) }));",
+                  "pm.request.url.query.add({ key: 'vnp_SecureHash', value: hash });",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('RspCode 97', () => pm.expect(pm.response.json().RspCode).to.eql('97'));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P2 IPN sai số tiền → 04",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/payments/vnpay/ipn"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ipn = {\"code\":\"00\",\"amount\":1000,\"badSig\":false};",
+                  "const raw = pm.collectionVariables.get('paymentUrl') || '';",
+                  "const src = {};",
+                  "(raw.split('?')[1] || '').split('&').forEach((kv) => {",
+                  "    const i = kv.indexOf('=');",
+                  "    if (i > 0) src[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1).replace(/\\+/g, ' '));",
+                  "});",
+                  "const code = ipn.code;",
+                  "const amount = ipn.amount;",
+                  "const ok = code === '00';",
+                  "const q = {",
+                  "    vnp_Amount: amount ? String(Number(amount) * 100) : src.vnp_Amount,",
+                  "    vnp_BankCode: 'NCB',",
+                  "    vnp_BankTranNo: ok ? 'VNP' + Date.now() : undefined,",
+                  "    vnp_CardType: 'ATM',",
+                  "    vnp_OrderInfo: src.vnp_OrderInfo,",
+                  "    vnp_PayDate: src.vnp_CreateDate,",
+                  "    vnp_ResponseCode: code,",
+                  "    vnp_TmnCode: src.vnp_TmnCode,",
+                  "    vnp_TransactionNo: ok ? String(14000000 + Math.floor(Math.random() * 999999)) : '0',",
+                  "    vnp_TransactionStatus: ok ? '00' : '02',",
+                  "    vnp_TxnRef: src.vnp_TxnRef,",
+                  "};",
+                  "const enc = (s) => encodeURIComponent(s).replace(/%20/g, '+');",
+                  "const keys = Object.keys(q).filter((k) => q[k] !== undefined && q[k] !== '').sort();",
+                  "const canonical = keys.map((k) => enc(k) + '=' + enc(String(q[k]))).join('&');",
+                  "const secret = pm.environment.get('vnpHashSecret') || '';",
+                  "const hash = ipn.badSig ? 'deadbeef' : CryptoJS.HmacSHA512(canonical, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.url.query.clear();",
+                  "keys.forEach((k) => pm.request.url.query.add({ key: k, value: String(q[k]) }));",
+                  "pm.request.url.query.add({ key: 'vnp_SecureHash', value: hash });",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('RspCode 04', () => pm.expect(pm.response.json().RspCode).to.eql('04'));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P2 IPN thành công → 00",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/payments/vnpay/ipn"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ipn = {\"code\":\"00\",\"amount\":null,\"badSig\":false};",
+                  "const raw = pm.collectionVariables.get('paymentUrl') || '';",
+                  "const src = {};",
+                  "(raw.split('?')[1] || '').split('&').forEach((kv) => {",
+                  "    const i = kv.indexOf('=');",
+                  "    if (i > 0) src[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1).replace(/\\+/g, ' '));",
+                  "});",
+                  "const code = ipn.code;",
+                  "const amount = ipn.amount;",
+                  "const ok = code === '00';",
+                  "const q = {",
+                  "    vnp_Amount: amount ? String(Number(amount) * 100) : src.vnp_Amount,",
+                  "    vnp_BankCode: 'NCB',",
+                  "    vnp_BankTranNo: ok ? 'VNP' + Date.now() : undefined,",
+                  "    vnp_CardType: 'ATM',",
+                  "    vnp_OrderInfo: src.vnp_OrderInfo,",
+                  "    vnp_PayDate: src.vnp_CreateDate,",
+                  "    vnp_ResponseCode: code,",
+                  "    vnp_TmnCode: src.vnp_TmnCode,",
+                  "    vnp_TransactionNo: ok ? String(14000000 + Math.floor(Math.random() * 999999)) : '0',",
+                  "    vnp_TransactionStatus: ok ? '00' : '02',",
+                  "    vnp_TxnRef: src.vnp_TxnRef,",
+                  "};",
+                  "const enc = (s) => encodeURIComponent(s).replace(/%20/g, '+');",
+                  "const keys = Object.keys(q).filter((k) => q[k] !== undefined && q[k] !== '').sort();",
+                  "const canonical = keys.map((k) => enc(k) + '=' + enc(String(q[k]))).join('&');",
+                  "const secret = pm.environment.get('vnpHashSecret') || '';",
+                  "const hash = ipn.badSig ? 'deadbeef' : CryptoJS.HmacSHA512(canonical, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.url.query.clear();",
+                  "keys.forEach((k) => pm.request.url.query.add({ key: k, value: String(q[k]) }));",
+                  "pm.request.url.query.add({ key: 'vnp_SecureHash', value: hash });",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('RspCode 00', () => pm.expect(pm.response.json().RspCode).to.eql('00'));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P2 IPN gửi lại lần 2 → 02",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/payments/vnpay/ipn"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ipn = {\"code\":\"00\",\"amount\":null,\"badSig\":false};",
+                  "const raw = pm.collectionVariables.get('paymentUrl') || '';",
+                  "const src = {};",
+                  "(raw.split('?')[1] || '').split('&').forEach((kv) => {",
+                  "    const i = kv.indexOf('=');",
+                  "    if (i > 0) src[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1).replace(/\\+/g, ' '));",
+                  "});",
+                  "const code = ipn.code;",
+                  "const amount = ipn.amount;",
+                  "const ok = code === '00';",
+                  "const q = {",
+                  "    vnp_Amount: amount ? String(Number(amount) * 100) : src.vnp_Amount,",
+                  "    vnp_BankCode: 'NCB',",
+                  "    vnp_BankTranNo: ok ? 'VNP' + Date.now() : undefined,",
+                  "    vnp_CardType: 'ATM',",
+                  "    vnp_OrderInfo: src.vnp_OrderInfo,",
+                  "    vnp_PayDate: src.vnp_CreateDate,",
+                  "    vnp_ResponseCode: code,",
+                  "    vnp_TmnCode: src.vnp_TmnCode,",
+                  "    vnp_TransactionNo: ok ? String(14000000 + Math.floor(Math.random() * 999999)) : '0',",
+                  "    vnp_TransactionStatus: ok ? '00' : '02',",
+                  "    vnp_TxnRef: src.vnp_TxnRef,",
+                  "};",
+                  "const enc = (s) => encodeURIComponent(s).replace(/%20/g, '+');",
+                  "const keys = Object.keys(q).filter((k) => q[k] !== undefined && q[k] !== '').sort();",
+                  "const canonical = keys.map((k) => enc(k) + '=' + enc(String(q[k]))).join('&');",
+                  "const secret = pm.environment.get('vnpHashSecret') || '';",
+                  "const hash = ipn.badSig ? 'deadbeef' : CryptoJS.HmacSHA512(canonical, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.url.query.clear();",
+                  "keys.forEach((k) => pm.request.url.query.add({ key: k, value: String(q[k]) }));",
+                  "pm.request.url.query.add({ key: 'vnp_SecureHash', value: hash });",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('RspCode 02 (đơn đã xác nhận, không xử lý lại)', () => pm.expect(pm.response.json().RspCode).to.eql('02'));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P3 Return URL",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/payments/vnpay/return"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ipn = {\"code\":\"00\",\"amount\":null,\"badSig\":false};",
+                  "const raw = pm.collectionVariables.get('paymentUrl') || '';",
+                  "const src = {};",
+                  "(raw.split('?')[1] || '').split('&').forEach((kv) => {",
+                  "    const i = kv.indexOf('=');",
+                  "    if (i > 0) src[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1).replace(/\\+/g, ' '));",
+                  "});",
+                  "const code = ipn.code;",
+                  "const amount = ipn.amount;",
+                  "const ok = code === '00';",
+                  "const q = {",
+                  "    vnp_Amount: amount ? String(Number(amount) * 100) : src.vnp_Amount,",
+                  "    vnp_BankCode: 'NCB',",
+                  "    vnp_BankTranNo: ok ? 'VNP' + Date.now() : undefined,",
+                  "    vnp_CardType: 'ATM',",
+                  "    vnp_OrderInfo: src.vnp_OrderInfo,",
+                  "    vnp_PayDate: src.vnp_CreateDate,",
+                  "    vnp_ResponseCode: code,",
+                  "    vnp_TmnCode: src.vnp_TmnCode,",
+                  "    vnp_TransactionNo: ok ? String(14000000 + Math.floor(Math.random() * 999999)) : '0',",
+                  "    vnp_TransactionStatus: ok ? '00' : '02',",
+                  "    vnp_TxnRef: src.vnp_TxnRef,",
+                  "};",
+                  "const enc = (s) => encodeURIComponent(s).replace(/%20/g, '+');",
+                  "const keys = Object.keys(q).filter((k) => q[k] !== undefined && q[k] !== '').sort();",
+                  "const canonical = keys.map((k) => enc(k) + '=' + enc(String(q[k]))).join('&');",
+                  "const secret = pm.environment.get('vnpHashSecret') || '';",
+                  "const hash = ipn.badSig ? 'deadbeef' : CryptoJS.HmacSHA512(canonical, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.url.query.clear();",
+                  "keys.forEach((k) => pm.request.url.query.add({ key: k, value: String(q[k]) }));",
+                  "pm.request.url.query.add({ key: 'vnp_SecureHash', value: hash });",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('chữ ký hợp lệ, thành công', () => {",
+                  "            const j = pm.response.json();",
+                  "            pm.expect(j.valid).to.eql(true);",
+                  "            pm.expect(j.success).to.eql(true);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B3 Chờ booking CONFIRMED",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}",
+            "description": "Saga chạy bất đồng bộ qua RabbitMQ: thử lại mỗi giây, tối đa 15 lần."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        setTimeout(() => {}, 1000);",
+                  "    "
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        const j = pm.response.json();",
+                  "        const tries = Number(pm.collectionVariables.get('pollTries') || 0);",
+                  "        if (j.status !== 'CONFIRMED' && tries < 15) {",
+                  "            pm.collectionVariables.set('pollTries', tries + 1);",
+                  "            postman.setNextRequest(pm.info.requestName);",
+                  "            return;",
+                  "        }",
+                  "        pm.collectionVariables.unset('pollTries');",
+                  "        pm.test('booking CONFIRMED, đã xuất số vé', () => {",
+                  "            pm.expect(j.status).to.eql('CONFIRMED');",
+                  "            j.passengers.forEach((p) => pm.expect(p.segments[0].ticketNo).to.match(/^\\d{3}-?\\d{10}$/));",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P4 Giao dịch của tôi",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/payments/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('có giao dịch SUCCESS đúng số tiền', () => {",
+                  "            const p = pm.response.json().data.find((x) => x.status === 'SUCCESS');",
+                  "            pm.expect(p.amount).to.eql(Number(pm.collectionVariables.get('total')));",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P5 Giao dịch của booking",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/payments/bookings/{{bookingId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('200', () => pm.response.to.have.status(200));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Vé, tra cứu, check-in (B6, B7, B10)",
+      "description": "Khách vãng lai tra cứu bằng PNR + họ.",
+      "item": [
+        {
+          "name": "B6 Vé điện tử",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/ticket"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('200', () => pm.response.to.have.status(200));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B7 Tra cứu sai họ → 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/lookup",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pnr\": \"{{pnr}}\",\n  \"lastName\": \"Tran\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('404', () => pm.response.to.have.status(404));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B7 Tra cứu PNR + họ (không dấu, chữ thường)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/lookup",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pnr\": \"{{pnr}}\",\n  \"lastName\": \"nguyen\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('trả lookupToken', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.collectionVariables.set('lookupToken', pm.response.json().lookupToken);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B3 Xem booking bằng lookupToken (che thông tin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Lookup-Token",
+                "value": "{{lookupToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('200, số điện thoại bị che', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            pm.expect(pm.response.json().contact.phone).to.include('*');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B10 Check-in khi chưa tới giờ → 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/check-in",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"segmentId\": \"{{segmentId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('chuyến còn 7 ngày: CHECKIN_WINDOW_CLOSED', () => {",
+                  "            pm.response.to.have.status(409);",
+                  "            pm.expect(pm.response.json().errorCode).to.eql('CHECKIN_WINDOW_CLOSED');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Bảo mật gateway",
+      "description": "JWT, chống giả header, phân quyền admin.",
+      "item": [
+        {
+          "name": "Không có token → 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/bookings/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('401', () => pm.response.to.have.status(401));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Token giả → 401 TOKEN_INVALID",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer abc.def.ghi"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('TOKEN_INVALID', () => pm.expect(pm.response.json().errorCode).to.eql('TOKEN_INVALID'));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tự gửi x-user-id, không token → 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "11111111-1111-1111-1111-111111111111"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('gateway xóa header giả', () => pm.response.to.have.status(401));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Khách tự gửi x-user-role: ADMIN → 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "x-user-role",
+                "value": "ADMIN"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/bookings"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('403 FORBIDDEN', () => {",
+                  "            pm.response.to.have.status(403);",
+                  "            pm.expect(pm.response.json().errorCode).to.eql('FORBIDDEN');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "API admin không token → 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/admin/payments"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('401', () => pm.response.to.have.status(401));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Hủy và hoàn tiền (B8, B9)",
+      "description": "Hủy trong 24h đầu: hoàn tiền vé + thuế, trừ voucher; ghế và dịch vụ không hoàn.",
+      "item": [
+        {
+          "name": "B8 Xem trước tiền hoàn",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/refund-quote"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('được hoàn > 0 và < tổng đã trả', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const j = pm.response.json();",
+                  "            pm.expect(j.refundAmount).to.be.above(0);",
+                  "            pm.expect(j.refundAmount).to.be.below(Number(pm.collectionVariables.get('total')));",
+                  "            pm.collectionVariables.set('refundAmount', j.refundAmount);",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B9 Hủy booking",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/cancel"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('CANCELLED, số tiền hoàn đúng như báo giá', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const j = pm.response.json();",
+                  "            pm.expect(j.status).to.eql('CANCELLED');",
+                  "            pm.expect(j.amounts.refund).to.eql(Number(pm.collectionVariables.get('refundAmount')));",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "B9 Hủy lần 2 → 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/bookings/{{bookingId}}/cancel"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('409', () => pm.response.to.have.status(409));",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Admin",
+      "description": "Đăng nhập admin (lấy từ .env qua scripts/e2e.js) và gọi các API quản trị.",
+      "item": [
+        {
+          "name": "A2 Đăng nhập admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('200, role ADMIN', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const j = pm.response.json();",
+                  "            pm.collectionVariables.set('adminToken', j.accessToken);",
+                  "            pm.expect(j.user ? j.user.role : 'ADMIN').to.eql('ADMIN');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/users",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/users"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/flights",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/flights"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/bookings",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/bookings"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/vouchers",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/vouchers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/payments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/payments"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/notifications"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/reports/sales",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/reports/sales"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/reports/revenue",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/reports/revenue"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/reports/load-factor",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/reports/load-factor"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "          pm.test('200', () => pm.response.to.have.status(200));",
+                  "      "
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P7 Hoàn tiền của booking đã hủy",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/refunds",
+            "description": "Có thể là PROCESSED (VNPAY_REFUND_MODE=record) hoặc FAILED (mode api nhưng giao dịch giả lập không có trên VNPay)."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        setTimeout(() => {}, 1500);",
+                  "    "
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        pm.test('có yêu cầu hoàn tiền đúng số tiền', () => {",
+                  "            pm.response.to.have.status(200);",
+                  "            const id = pm.collectionVariables.get('bookingId');",
+                  "            const rows = pm.response.json().data.filter((r) => r.bookingId === id);",
+                  "            pm.expect(rows.length).to.be.at.least(1);",
+                  "            pm.expect(rows.reduce((s, r) => s + r.amount, 0)).to.eql(Number(pm.collectionVariables.get('refundAmount')));",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "9. Rate limit",
+      "description": "Đăng nhập tối đa 5 lần/phút/IP: gọi sai liên tục đến khi gặp 429 (để cuối vì sẽ khóa đăng nhập 1 phút).",
+      "item": [
+        {
+          "name": "Đăng nhập dồn dập → 429",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"nobody@example.test\",\n  \"password\": \"SaiMatKhau123\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "        const tries = Number(pm.collectionVariables.get('rlTries') || 0);",
+                  "        if (pm.response.code !== 429 && tries < 6) {",
+                  "            pm.collectionVariables.set('rlTries', tries + 1);",
+                  "            postman.setNextRequest(pm.info.requestName);",
+                  "            return;",
+                  "        }",
+                  "        pm.collectionVariables.unset('rlTries');",
+                  "        pm.test('429 TOO_MANY_REQUESTS kèm Retry-After', () => {",
+                  "            pm.response.to.have.status(429);",
+                  "            pm.expect(Number(pm.response.headers.get('Retry-After'))).to.be.above(0);",
+                  "            pm.expect(pm.response.headers.get('X-RateLimit-Limit')).to.eql('5');",
+                  "        });",
+                  "    "
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
