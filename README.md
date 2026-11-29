@@ -123,6 +123,7 @@ cd apps/auth-service && npm start          # tương tự cho các service khác
 | [docs/ERD.md](docs/ERD.md) | ERD từng service (sinh từ `schema.prisma` bằng `npm run erd`) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc, giao tiếp, saga, bảo mật, triển khai |
 | [docs/API_ENDPOINTS.md](docs/API_ENDPOINTS.md), [docs/REST_API.xlsx](docs/REST_API.xlsx) | Danh sách REST API (public và internal) |
+| [docs/HUONG_DAN_GIAM_SAT.md](docs/HUONG_DAN_GIAM_SAT.md) | Hướng dẫn từng bước kiểm tra Prometheus và Grafana |
 | [docs/KIEM_THU.md](docs/KIEM_THU.md) | Chiến lược và kết quả kiểm thử (unit, E2E, kịch bản, thủ công) |
 | [docs/PLAN.md](docs/PLAN.md) | Kế hoạch, phạm vi, quy tắc nghiệp vụ |
 | [docs/HUONG_DAN_DOC_CODE.md](docs/HUONG_DAN_DOC_CODE.md) | Hướng dẫn đọc code và các luồng chính |
