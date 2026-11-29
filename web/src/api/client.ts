@@ -171,7 +171,25 @@ export async function api<T = any>(path: string, opts: Options = {}, retried = f
   if (res.status === 401 && session && (data?.errorCode === 'TOKEN_EXPIRED' || data?.errorCode === 'TOKEN_INVALID')) {
     setSession(null);
   }
-  throw new ApiError(res.status, data?.errorCode || 'HTTP_ERROR', data?.message || `Lỗi ${res.status}`, data?.details);
+  throw new ApiError(res.status, data?.errorCode || 'HTTP_ERROR', friendly(res.status, data?.message), data?.details);
+}
+
+/** Tên hiển thị thay cho tên service nội bộ trong thông báo lỗi (vd "flight-service tạm thời không phản hồi"). */
+const SERVICE_LABEL: Record<string, string> = {
+  'auth-service': 'Hệ thống tài khoản',
+  'flight-service': 'Hệ thống chuyến bay',
+  'booking-service': 'Hệ thống đặt chỗ',
+  'payment-service': 'Hệ thống thanh toán',
+  'notification-service': 'Hệ thống thông báo',
+};
+
+function friendly(status: number, message?: string): string {
+  const svc = message?.match(/\b([a-z]+-service)\b/)?.[1];
+  if (svc && (status === 502 || status === 503 || status === 504)) {
+    return `${SERVICE_LABEL[svc] ?? 'Hệ thống'} đang bận hoặc tạm ngưng, vui lòng thử lại sau ít phút.`;
+  }
+  if (!message && status >= 500) return 'Hệ thống đang gặp sự cố, vui lòng thử lại sau ít phút.';
+  return message || `Lỗi ${status}`;
 }
 
 export const get = <T = any>(path: string, query?: Query, lookupBookingId?: string) => api<T>(path, { query, lookupBookingId });

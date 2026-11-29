@@ -4,7 +4,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { get, post } from '../api/client';
 import type { Booking, FlightDetail, PaxType, SavedPassenger } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
-import { Button, Card, ErrorBox, Field, Input, Select, Spinner, Stepper, SummaryAside, SumRow, useToast } from '../components/ui';
+import { Alert, Button, Card, ErrorBox, Field, Input, Select, Spinner, Stepper, SummaryAside, SumRow, useToast } from '../components/ui';
 import { date, money, paxLabel, time } from '../lib/format';
 
 interface PaxForm {
@@ -64,6 +64,7 @@ export default function NewBooking() {
     e.preventDefault();
     setErr(null);
     setBusy(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     try {
       const booking = await post<Booking>('/bookings', {
         segments: legs,
@@ -97,8 +98,9 @@ export default function NewBooking() {
   return (
     <form onSubmit={submit}>
       <Stepper current={1} onGo={() => nav(-1)} />
-      <div className="mb-4">
+      <div className="mb-4 space-y-2" aria-live="polite">
         <ErrorBox error={err} />
+        {busy && <Alert tone="info">Đang giữ chỗ với hệ thống chuyến bay. Việc này thường mất 1–2 giây, khi hệ thống bận có thể tới 10 giây. Vui lòng không đóng trang.</Alert>}
       </div>
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-8">

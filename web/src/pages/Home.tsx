@@ -82,6 +82,8 @@ export default function Home() {
           <h1 className="mb-3">Tìm chuyến bay</h1>
           <SearchForm
             airports={airports.data ?? []}
+            airportsError={airports.error}
+            onRetryAirports={() => airports.refetch()}
             onSubmit={(next) => {
               setOut(null);
               setInb(null);
@@ -141,6 +143,8 @@ export default function Home() {
         <div className="mb-6">
           <SearchForm
             airports={airports.data ?? []}
+            airportsError={airports.error}
+            onRetryAirports={() => airports.refetch()}
             initial={params}
             onSubmit={(next) => {
               setOut(null);
@@ -298,7 +302,19 @@ export default function Home() {
 
 // ------------------------------------------------------------------ ô tìm chuyến
 
-function SearchForm({ airports, initial, onSubmit }: { airports: Airport[]; initial?: URLSearchParams; onSubmit: (q: Record<string, string>) => void }) {
+function SearchForm({
+  airports,
+  airportsError,
+  onRetryAirports,
+  initial,
+  onSubmit,
+}: {
+  airports: Airport[];
+  airportsError?: unknown;
+  onRetryAirports?: () => void;
+  initial?: URLSearchParams;
+  onSubmit: (q: Record<string, string>) => void;
+}) {
   const g = (k: string, d: string) => initial?.get(k) ?? d;
   const [f, setF] = useState({
     tripType: g('tripType', 'ONE_WAY'),
@@ -450,6 +466,11 @@ function SearchForm({ airports, initial, onSubmit }: { airports: Airport[]; init
           Tìm chuyến bay
         </Button>
       </div>
+      {!!airportsError && (
+        <div className="mt-3">
+          <ErrorBox error={airportsError} onRetry={onRetryAirports} />
+        </div>
+      )}
       {same && <p className="mt-2 text-xs font-medium text-danger">Điểm đi và điểm đến phải khác nhau. Chọn lại một trong hai.</p>}
     </form>
   );
@@ -502,7 +523,9 @@ function PopularRoutes({ cityOf, className }: { cityOf: (c: string) => string; c
                   </b>
                 </td>
                 <td className="td hidden text-ink-2 sm:table-cell">{flights[0] ? duration(flights[0].durationMinutes) : '—'}</td>
-                <td className="td text-right font-semibold">{r.isLoading ? '…' : min != null ? money(min) : 'Không có chuyến'}</td>
+                <td className={cx('td text-right', r.error ? 'text-ink-muted' : 'font-semibold')}>
+                  {r.isLoading ? '…' : r.error ? 'Chưa tải được giá' : min != null ? money(min) : 'Không có chuyến'}
+                </td>
                 <td className="td text-right">
                   <Link to={`/?${q}`} className="link text-sm">
                     Xem chuyến
@@ -513,6 +536,11 @@ function PopularRoutes({ cityOf, className }: { cityOf: (c: string) => string; c
           })}
         </tbody>
       </table>
+      {results.some((r) => r.error) && (
+        <div className="mt-2">
+          <ErrorBox error={results.find((r) => r.error)!.error} onRetry={() => results.forEach((r) => r.error && r.refetch())} />
+        </div>
+      )}
       <p className="mt-2 text-xs text-ink-muted">Giá vé gói thấp nhất, chưa gồm thuế phí. Giá có thể thay đổi theo số chỗ còn lại.</p>
     </section>
   );
