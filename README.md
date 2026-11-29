@@ -91,7 +91,7 @@ Hệ thống vẫn chạy được khi chưa có tài khoản VNPay hoặc Gmail
 
 ```bash
 npm ci                 # cài dependency cho monorepo (một lần)
-npm test               # unit test (Jest) của tất cả service
+npm test               # 83 unit test (Jest) của 6 service, không cần DB
 npm run e2e            # Postman/Newman E2E qua gateway (cần hệ thống đang chạy)
 ```
 
@@ -99,6 +99,7 @@ npm run e2e            # Postman/Newman E2E qua gateway (cần hệ thống đan
 - Bộ E2E có 57 request, 10 folder: gateway, auth, tìm chuyến, đặt vé, thanh toán (IPN giả lập có ký HMAC), tra cứu và check-in, bảo mật, hủy/hoàn, admin, rate limit.
 - Chạy qua nginx: `E2E_BASE_URL=http://localhost:8080 npm run e2e`.
 - Đăng nhập bị giới hạn 5 lần/phút, nên hai lần chạy liền nhau cần cách nhau khoảng 1 phút.
+- Chi tiết từng loại test và kết quả: [docs/KIEM_THU.md](docs/KIEM_THU.md).
 
 ## Giám sát
 
@@ -122,6 +123,7 @@ cd apps/auth-service && npm start          # tương tự cho các service khác
 | [docs/ERD.md](docs/ERD.md) | ERD từng service (sinh từ `schema.prisma` bằng `npm run erd`) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc, giao tiếp, saga, bảo mật, triển khai |
 | [docs/API_ENDPOINTS.md](docs/API_ENDPOINTS.md), [docs/REST_API.xlsx](docs/REST_API.xlsx) | Danh sách REST API (public và internal) |
+| [docs/KIEM_THU.md](docs/KIEM_THU.md) | Chiến lược và kết quả kiểm thử (unit, E2E, kịch bản, thủ công) |
 | [docs/PLAN.md](docs/PLAN.md) | Kế hoạch, phạm vi, quy tắc nghiệp vụ |
 | [docs/HUONG_DAN_DOC_CODE.md](docs/HUONG_DAN_DOC_CODE.md) | Hướng dẫn đọc code và các luồng chính |
 
