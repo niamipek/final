@@ -9,6 +9,9 @@ rule_files:
 scrape_configs:
   - job_name: services
     metrics_path: /metrics
+    # Giữ label `service` do app gắn (defaultLabels, và service đích trong gateway_requests_total),
+    # không để label target bên dưới ghi đè thành exported_service.
+    honor_labels: true
     static_configs:
       - targets: ["api-gateway:3000"]
         labels: { service: api-gateway }

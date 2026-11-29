@@ -190,7 +190,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(gateway_requests_total{status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(gateway_requests_total[5m])), 0.0001)",
+          "expr": "sum(rate(gateway_requests_total{status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(gateway_requests_total[5m])), 0.0001) or vector(0)",
           "legendFormat": "",
           "instant": true
         }
@@ -510,7 +510,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "0 lỗi"
         },
         "overrides": []
       },
@@ -612,7 +613,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(payments_total{result=\"success\"}[1h]))",
+          "expr": "sum(increase(payments_total{result=\"success\"}[1h])) or vector(0)",
           "legendFormat": "Thành công"
         },
         {
@@ -621,7 +622,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(payments_total{result=\"failed\"}[1h]))",
+          "expr": "sum(increase(payments_total{result=\"failed\"}[1h])) or vector(0)",
           "legendFormat": "Thất bại"
         },
         {
@@ -630,7 +631,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(payments_total{result=\"created\"}[1h]))",
+          "expr": "sum(increase(payments_total{result=\"created\"}[1h])) or vector(0)",
           "legendFormat": "Tạo URL"
         }
       ],
@@ -781,7 +782,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(refunds_total{status=\"processed\"}[1h]))",
+          "expr": "sum(increase(refunds_total{status=\"processed\"}[1h])) or vector(0)",
           "legendFormat": "Đã hoàn"
         },
         {
@@ -790,7 +791,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(refunds_total{status=\"failed\"}[1h]))",
+          "expr": "sum(increase(refunds_total{status=\"failed\"}[1h])) or vector(0)",
           "legendFormat": "Lỗi, chờ admin"
         }
       ],
@@ -873,7 +874,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(emails_total{status=\"sent\"}[1h]))",
+          "expr": "sum(increase(emails_total{status=\"sent\"}[1h])) or vector(0)",
           "legendFormat": "Đã gửi"
         },
         {
@@ -882,7 +883,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(emails_total{status=\"failed\"}[1h]))",
+          "expr": "sum(increase(emails_total{status=\"failed\"}[1h])) or vector(0)",
           "legendFormat": "Lỗi"
         },
         {
@@ -891,7 +892,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(emails_total{status=\"duplicate\"}[1h]))",
+          "expr": "sum(increase(emails_total{status=\"duplicate\"}[1h])) or vector(0)",
           "legendFormat": "Bỏ qua (trùng)"
         }
       ],
@@ -1069,7 +1070,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "Không có message chờ"
         },
         "overrides": []
       },

@@ -57,7 +57,7 @@
 - **Tài khoản thật (2026-11-28)**, chỉ lưu trong .env: ngrok (authtoken + domain), Gmail SMTP (App Password "flight-booking"; tài khoản đã bật xác minh 2 bước), VNPay sandbox (TMN `7Y87QWFB`, domain sandbox mới `sandbox.vnpaytest.vn`). Đã thử end-to-end: booking NTXZPR thanh toán thẻ NCB test trên sandbox → VNPay gọi IPN qua ngrok (trễ khoảng 4 phút sau khi trả tiền) → CONFIRMED, xuất vé → 2 email gửi thật qua Gmail. Hủy booking đó: API refund của VNPay sandbox trả **HTTP 500 (trang HTML lỗi)**, querydr trả `99 Unexpected error` dù request đúng tài liệu, nên lỗi ở phía sandbox. Refund được đánh dấu FAILED đúng thiết kế; chuyển `VNPAY_REFUND_MODE=record` rồi admin P8 retry → PROCESSED, booking REFUNDED, thêm 2 email (cancelled, refunded).
 
 ## Còn phải làm
-1. **FE React** nếu còn thời gian (thay `web/public` bằng app Vite; nginx đã có SPA fallback).
+1. **FE React**: bạn (chủ repo) tự code, bắt đầu 2026-11-29. Thay `web/public` bằng app Vite trong `web/` (Dockerfile tự build nếu có package.json; nginx đã có SPA fallback và proxy /api).
 2. **Commit và push** (không thêm dòng Co-Authored-By).
 
 ## Ghi chú chạy local
