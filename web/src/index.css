@@ -1,0 +1,42 @@
+@import './tokens.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-size: 14px;
+    line-height: 20px;
+  }
+  body {
+    @apply bg-white text-base text-ink antialiased;
+  }
+  h1 { @apply text-2xl font-semibold; }
+  h2 { @apply text-xl font-semibold; }
+  h3 { @apply text-lg font-semibold; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+}
+
+@layer components {
+  .num { font-variant-numeric: tabular-nums; }
+  .input {
+    @apply h-control w-full rounded border border-line-strong bg-white px-3 text-base text-ink outline-none placeholder:text-ink-muted focus:border-brand focus:outline focus:outline-2 focus:-outline-offset-1 focus:outline-[var(--brand)] disabled:bg-surface-2 disabled:text-ink-disabled;
+  }
+  textarea.input { @apply h-auto py-2; }
+  .label {
+    @apply mb-1 block text-sm font-medium text-ink-2;
+  }
+  /* Khung: góc vuông, viền 1px, không bóng */
+  .card {
+    @apply border border-line bg-white;
+  }
+  .th {
+    @apply h-10 whitespace-nowrap border-b border-line bg-surface px-3 text-left text-sm font-semibold text-ink-2;
+  }
+  .td {
+    @apply h-10 border-b border-line px-3 py-2 align-middle text-sm;
+  }
+  tbody tr:hover > .td { @apply bg-surface; }
+  .container-page { @apply mx-auto w-full max-w-container px-4 md:px-6; }
+  .link { @apply cursor-pointer text-brand underline underline-offset-2 hover:text-brand-hover; }
+}

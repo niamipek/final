@@ -57,7 +57,8 @@
 - **Tài khoản thật (2026-11-28)**, chỉ lưu trong .env: ngrok (authtoken + domain), Gmail SMTP (App Password "flight-booking"; tài khoản đã bật xác minh 2 bước), VNPay sandbox (TMN `7Y87QWFB`, domain sandbox mới `sandbox.vnpaytest.vn`). Đã thử end-to-end: booking NTXZPR thanh toán thẻ NCB test trên sandbox → VNPay gọi IPN qua ngrok (trễ khoảng 4 phút sau khi trả tiền) → CONFIRMED, xuất vé → 2 email gửi thật qua Gmail. Hủy booking đó: API refund của VNPay sandbox trả **HTTP 500 (trang HTML lỗi)**, querydr trả `99 Unexpected error` dù request đúng tài liệu, nên lỗi ở phía sandbox. Refund được đánh dấu FAILED đúng thiết kế; chuyển `VNPAY_REFUND_MODE=record` rồi admin P8 retry → PROCESSED, booking REFUNDED, thêm 2 email (cancelled, refunded).
 
 ## Còn phải làm
-1. **FE React**: bạn (chủ repo) tự code, bắt đầu 2026-11-29. Thay `web/public` bằng app Vite trong `web/` (Dockerfile tự build nếu có package.json; nginx đã có SPA fallback và proxy /api).
+1. **FE React**: đã dựng đủ 17 màn trong `web/` (2026-11-29), build và chạy qua nginx :8080. Đã typecheck, build và kiểm tra HTTP mọi route; **chưa bấm thử từng màn trên trình duyệt**. Danh sách đường dẫn ở README mục "Giao diện web".
+   - 2026-11-29: restyle theo skill `airline-booking-design` (brand "Final Airline", theme navy, token trong `web/src/tokens.css` và `web/tailwind.config.js`). `check_design.py` báo 0 ERROR / 0 WARN; typecheck và build pass. Luồng đặt vé theo thứ tự Chọn chuyến bay → Hành khách → Dịch vụ → Chọn chỗ → Thanh toán. Chưa kiểm tra bằng mắt trên trình duyệt (Chrome extension chưa kết nối). Seed backend vẫn giữ tên hãng thật (nhóm quyết định không đổi).
 2. **Commit và push** (không thêm dòng Co-Authored-By).
 
 ## Ghi chú chạy local

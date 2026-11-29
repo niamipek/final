@@ -87,6 +87,35 @@ Hệ thống vẫn chạy được khi chưa có tài khoản VNPay hoặc Gmail
 |---|---|---|---|---|
 | NCB | 9704198526191432198 | NGUYEN VAN A | 07/15 | 123456 |
 
+## Giao diện web (React)
+
+FE nằm trong `web/` (Vite + React + TypeScript + Tailwind + TanStack Query). Khi chạy Docker, nginx phục vụ bản build tại http://localhost:8080 (hoặc `https://<NGROK_DOMAIN>`).
+
+Chạy FE ở chế độ dev (tự reload khi sửa code; backend vẫn chạy bằng Docker):
+
+```bash
+cd web && npm install && npm run dev     # http://localhost:5173, /api được proxy sang gateway :3000
+```
+
+| # | Màn | Đường dẫn | Ai dùng |
+|---|---|---|---|
+| 1 | Tìm chuyến, lọc, chọn gói giá | `/` | Mọi người |
+| 2 | Đăng nhập / đăng ký / quên mật khẩu (OTP) | `/login` | Mọi người |
+| 3 | Nhập hành khách, giữ chỗ | `/book?...` (mở từ màn 1) | Khách đã đăng nhập |
+| 4–5 | Chọn ghế → dịch vụ + voucher → thanh toán VNPay | `/bookings/:id/checkout` | Chủ booking |
+| 6 | Kết quả thanh toán | `/payment/result` (VNPay chuyển về) | Mọi người |
+| 7 | Đặt chỗ của tôi | `/bookings` | Khách đã đăng nhập |
+| 8 | Chi tiết booking: vé, hủy/hoàn, check-in, boarding pass, đổi chuyến | `/bookings/:id` | Chủ booking hoặc khách tra cứu |
+| 9 | Tra cứu PNR + họ | `/lookup` | Mọi người |
+| 10 | Hồ sơ, đổi mật khẩu, hành khách lưu sẵn, lịch sử giao dịch | `/profile` | Khách đã đăng nhập |
+| 11 | Trang 404 | đường dẫn bất kỳ không tồn tại | Mọi người |
+| 12 | Tổng quan, báo cáo doanh thu / lấp đầy | `/admin` | Admin |
+| 13 | Chuyến bay: tạo, sửa, đặt giá, delay / hủy | `/admin/flights` | Admin |
+| 14 | Booking | `/admin/bookings` | Admin |
+| 15 | Thanh toán và hoàn tiền (xử lý lại hoàn lỗi) | `/admin/payments` | Admin |
+| 16 | Người dùng: khóa / mở, đổi role | `/admin/users` | Admin |
+| 17 | Danh mục: sân bay, hãng, máy bay, gói giá, dịch vụ, voucher, nhật ký email | `/admin/catalog` | Admin |
+
 ## Kiểm thử
 
 ```bash
