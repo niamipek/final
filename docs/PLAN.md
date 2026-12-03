@@ -224,7 +224,7 @@ Không có orchestrator; booking-service giữ trạng thái của saga, các se
 - `outbox`(id, event_type, payload, created_at, published_at): event chờ đẩy sang RabbitMQ, ghi cùng transaction với dữ liệu nghiệp vụ.
 
 ## 5. Công nghệ & cấu trúc repo
-- Monorepo NestJS (`apps/<service>` + `libs/common`), Prisma/TypeORM + PostgreSQL, Redis, RabbitMQ.
+- Monorepo NestJS (`apps/<service>` + `libs/common`), Prisma (ORM) + PostgreSQL, Redis, RabbitMQ.
 - Swagger cho từng service; JWT + RBAC tại Gateway.
 - Monitoring: `@willsoto/nestjs-prometheus`, Prometheus, Grafana.
 - Email: Nodemailer + **Gmail SMTP thật** (App Password, khai báo trong `.env`, không commit). Không dùng công cụ giả lập như Mailpit/Mailtrap.
