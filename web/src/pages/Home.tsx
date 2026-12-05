@@ -5,6 +5,7 @@ import { get } from '../api/client';
 import type { Airport, FareFamilyOffer, FlightDetail, SearchFlight, SearchResult } from '../api/types';
 import { Alert, Button, cx, Empty, ErrorBox, Segmented, Select, Spinner, Stepper, SummaryAside, SumRow } from '../components/ui';
 import { addDays, date, duration, money, time, ymd } from '../lib/format';
+import { DateInput } from '../components/DateInput';
 
 export interface Pick {
   flightId: string;
@@ -409,17 +410,17 @@ function SearchForm({
         </label>
         <label className={cell}>
           <span className={cellLabel}>Ngày đi</span>
-          <input type="date" className={bare} min={ymd()} value={f.departDate} onChange={(e) => set('departDate', e.target.value)} required />
+          <DateInput bare aria-label="Ngày đi" min={ymd()} value={f.departDate} onChange={(v) => set('departDate', v)} required />
         </label>
         <label className={cell}>
           <span className={cellLabel}>Ngày về</span>
-          <input
-            type="date"
-            className={bare}
+          <DateInput
+            bare
+            aria-label="Ngày về"
             min={f.departDate}
             value={f.returnDate}
             disabled={f.tripType !== 'ROUND_TRIP'}
-            onChange={(e) => set('returnDate', e.target.value)}
+            onChange={(v) => set('returnDate', v)}
           />
         </label>
         <div ref={paxRef} className={cx(cell, 'relative')}>

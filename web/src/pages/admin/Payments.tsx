@@ -4,6 +4,7 @@ import { get, post } from '../../api/client';
 import type { Paged, Payment, Refund } from '../../api/types';
 import { Button, Card, ErrorBox, Field, Input, Notice, Pagination, Select, Spinner, StatusBadge, Table, Tabs, useToast } from '../../components/ui';
 import { dateTime, money, paymentStatus, refundStatus } from '../../lib/format';
+import { DateInput } from '../../components/DateInput';
 
 /** Màn 15: giao dịch VNPay (P6) và hoàn tiền (P7), xử lý lại khoản hoàn lỗi (P8). */
 export default function Payments() {
@@ -48,10 +49,10 @@ function PaymentList() {
           </Select>
         </Field>
         <Field label="Từ ngày">
-          <Input type="date" value={f.from} onChange={(e) => set('from', e.target.value)} />
+          <DateInput value={f.from} onChange={(v) => set('from', v)} />
         </Field>
         <Field label="Đến ngày">
-          <Input type="date" value={f.to} onChange={(e) => set('to', e.target.value)} />
+          <DateInput value={f.to} onChange={(v) => set('to', v)} />
         </Field>
       </div>
       {q.isLoading && <Spinner />}
@@ -121,8 +122,8 @@ function RefundList() {
         {q.data?.data.map((r) => (
           <tr key={r.id}>
             <td className="td whitespace-nowrap text-xs">{dateTime(r.createdAt)}</td>
-            <td className="td font-mono font-semibold">{r.payment.pnr}</td>
-            <td className="td font-mono text-xs">{r.payment.txnRef}</td>
+            <td className="td font-mono font-semibold">{r.payment?.pnr ?? '—'}</td>
+            <td className="td font-mono text-xs">{r.payment?.txnRef ?? '—'}</td>
             <td className="td text-right font-medium">{money(r.amount)}</td>
             <td className="td text-xs">{r.reason === 'CUSTOMER' ? 'Khách hủy' : r.reason === 'FLIGHT_CANCELLED' ? 'Hãng hủy chuyến' : r.reason}</td>
             <td className="td text-xs">{r.mode}</td>
@@ -132,7 +133,7 @@ function RefundList() {
             </td>
             <td className="td max-w-xs text-xs text-ink-2">{r.message ?? '—'}</td>
             <td className="td">
-              {r.status === 'FAILED' && (
+              {r.status === 'FAILED' && r.payment && (
                 <Button size="sm" loading={busy === r.id} onClick={() => retry(r)}>
                   Xử lý lại
                 </Button>

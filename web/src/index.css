@@ -23,6 +23,16 @@
     @apply h-control w-full rounded border border-line-strong bg-white px-3 text-base text-ink outline-none placeholder:text-ink-muted focus:border-brand focus:outline focus:outline-2 focus:-outline-offset-1 focus:outline-[var(--brand)] disabled:bg-surface-2 disabled:text-ink-disabled;
   }
   textarea.input { @apply h-auto py-2; }
+  /* Ô sai: viền đỏ (aria-invalid trên chính ô, hoặc ô nằm trong Field có lỗi) */
+  .input[aria-invalid='true'],
+  [data-invalid='true'] .input { @apply border-danger; }
+  /* Ẩn thanh cuộn (và mũi tên ▲▼) của dải tab/bước khi tràn ngang; vẫn cuộn được */
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  /* Ẩn mũi tên tăng/giảm của ô số */
+  input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   .label {
     @apply mb-1 block text-sm font-medium text-ink-2;
   }

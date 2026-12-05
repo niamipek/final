@@ -4,9 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, getLookupToken, post } from '../api/client';
 import type { BoardingPass, Booking, BookingSegment, ChangeQuote, Payment, RefundQuote, SearchResult, Ticket } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, KV, Modal, Notice, Spinner, StatusBadge, Table, useToast } from '../components/ui';
+import { Badge, Button, Card, Empty, ErrorBox, Field, KV, Modal, Notice, Spinner, StatusBadge, Table, useToast } from '../components/ui';
 import { bookingStatus, date, dateTime, duration, flightStatus, money, paxLabel, paymentStatus, refundStatus, time, ymd } from '../lib/format';
 import { Countdown } from './Checkout';
+import { DateInput } from '../components/DateInput';
 
 /**
  * Màn 8: chi tiết booking cho chủ booking (đăng nhập) hoặc khách tra cứu bằng lookupToken (thông tin bị che).
@@ -544,23 +545,42 @@ function ChangeModal({ booking: b, onClose, onDone }: { booking: Booking; onClos
             </select>
           </Field>
           <Field label="Ngày bay mới">
-            <Input type="date" min={ymd()} value={day} onChange={(e) => { setDay(e.target.value); setNewFlight(null); }} />
+            <DateInput min={ymd()} value={day} onChange={(v) => { setDay(v); setNewFlight(null); }} />
           </Field>
         </div>
         <Notice>
-          Phí đổi gói {seg.fareRule.name}: {money(seg.fareRule.changeFee)} × số khách có ghế, cộng chênh lệch giá vé (nếu giá mới cao hơn). Ghế đã chọn và check-in của chặng cũ bị hủy.
+          Giá gói {seg.fareRule.name} đã mua: <b>{money(seg.basePrice)}</b>/người lớn (chưa thuế). Chỉ đổi được sang chuyến cùng gói có giá bằng hoặc cao hơn. Phí đổi {money(seg.fareRule.changeFee)} × số khách có ghế, cộng chênh lệch giá vé. Ghế đã chọn và check-in của chặng cũ bị hủy.
         </Notice>
         {search.isLoading && <Spinner />}
         <ErrorBox error={search.error} />
         <div className="space-y-2">
           {search.data?.outbound
             .filter((f) => f.id !== seg.flightId)
-            .map((f) => (
-              <label key={f.id} className={`flex cursor-pointer items-center gap-3 rounded border p-3 ${newFlight === f.id ? 'border-brand bg-brand-tint' : 'border-line'}`}>
-                <input type="radio" checked={newFlight === f.id} onChange={() => setNewFlight(f.id)} />
-                <b>{f.flightNo}</b> {f.airline.name} · {time(f.departAt)} – {time(f.arriveAt)} · còn {f.seatsLeft} chỗ
-              </label>
-            ))}
+            .map((f) => {
+              // Giá cùng gói trên chuyến mới; quy tắc UC33: chỉ đổi sang chuyến có giá bằng hoặc cao hơn giá đã mua.
+              const price = f.fares.find((x) => x.fareFamilyCode === seg.fareFamily.code)?.price;
+              const reason = price === undefined ? `Không bán gói ${seg.fareFamily.name}` : price < seg.basePrice ? 'Rẻ hơn giá đã mua, không đổi được' : null;
+              return (
+                <label
+                  key={f.id}
+                  className={`flex items-center gap-3 rounded border p-3 ${reason ? 'cursor-not-allowed border-line bg-surface text-ink-muted' : 'cursor-pointer'} ${newFlight === f.id ? 'border-brand bg-brand-tint' : !reason ? 'border-line' : ''}`}
+                >
+                  <input type="radio" disabled={!!reason} checked={newFlight === f.id} onChange={() => setNewFlight(f.id)} />
+                  <span className="flex-1">
+                    <b>{f.flightNo}</b> {f.airline.name} · <span className="num">{time(f.departAt)} – {time(f.arriveAt)}</span> · còn {f.seatsLeft} chỗ
+                    {reason && <span className="block text-xs">{reason}</span>}
+                  </span>
+                  {price !== undefined && (
+                    <span className="num text-right">
+                      <b className={reason ? '' : 'text-ink'}>{money(price)}</b>
+                      <span className="block text-xs text-ink-muted">
+                        {price === seg.basePrice ? 'bằng giá đã mua' : price > seg.basePrice ? `+${money(price - seg.basePrice)}/người lớn` : ''}
+                      </span>
+                    </span>
+                  )}
+                </label>
+              );
+            })}
           {search.data && search.data.outbound.filter((f) => f.id !== seg.flightId).length === 0 && <Empty>Không có chuyến khác trong ngày này.</Empty>}
         </div>
         {quote.isLoading && <Spinner label="Đang báo giá…" />}

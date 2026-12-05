@@ -4,6 +4,7 @@ import { get } from '../../api/client';
 import type { Booking, BookingStatus, Paged } from '../../api/types';
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, Modal, Pagination, Select, Spinner, StatusBadge, Table } from '../../components/ui';
 import { bookingStatus, dateTime, money, paxLabel } from '../../lib/format';
+import { DateInput } from '../../components/DateInput';
 
 interface Row {
   id: string;
@@ -47,10 +48,10 @@ export default function Bookings() {
             </Select>
           </Field>
           <Field label="Đặt từ ngày">
-            <Input type="date" value={f.from} onChange={(e) => set('from', e.target.value)} />
+            <DateInput value={f.from} onChange={(v) => set('from', v)} />
           </Field>
           <Field label="Đến ngày">
-            <Input type="date" value={f.to} onChange={(e) => set('to', e.target.value)} />
+            <DateInput value={f.to} onChange={(v) => set('to', v)} />
           </Field>
         </div>
         {q.isLoading && <Spinner />}

@@ -122,6 +122,8 @@ export function toView(b: FullBooking, opts: { masked?: boolean } = {}) {
         flightStatus: s.flightStatus,
         cabin: s.cabin,
         fareFamily: { code: s.fareFamilyCode, name: rule.name },
+        /** Giá gốc/khách người lớn của gói lúc đặt; đổi chuyến chỉ cho phép sang chuyến có giá ≥ giá này (UC33) */
+        basePrice: s.basePrice,
         fareRule: rule,
         checkin: { opensAt: w.opensAt, closesAt: w.closesAt, open: isCheckinOpen(s.departAt, now) },
       };

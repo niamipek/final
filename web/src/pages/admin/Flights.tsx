@@ -4,6 +4,7 @@ import { get, patch, post, put } from '../../api/client';
 import type { Airport, FareRule, FlightStatus, Paged } from '../../api/types';
 import { Button, Card, ErrorBox, Field, Input, KV, Modal, Notice, Pagination, Select, Spinner, StatusBadge, Table, Tabs, useToast } from '../../components/ui';
 import { dateTime, flightStatus, fromLocalInput, money, toLocalInput } from '../../lib/format';
+import { DateInput, DateTimeInput } from '../../components/DateInput';
 
 interface Airline {
   id: string;
@@ -70,7 +71,7 @@ export default function Flights() {
       <Card>
         <div className="mb-3 grid gap-2 sm:grid-cols-4">
           <Field label="Ngày bay">
-            <Input type="date" value={filter.date} onChange={(e) => set('date', e.target.value)} />
+            <DateInput value={filter.date} onChange={(v) => set('date', v)} />
           </Field>
           <Field label="Điểm đi">
             <Select value={filter.from} onChange={(e) => set('from', e.target.value)}>
@@ -186,10 +187,10 @@ function CreateFlight({ onClose }: { onClose: () => void }) {
         </Field>
         <div />
         <Field label="Khởi hành (giờ VN)">
-          <Input type="datetime-local" value={f.departAt} onChange={(e) => setF({ ...f, departAt: e.target.value })} />
+          <DateTimeInput value={f.departAt} onChange={(v) => setF({ ...f, departAt: v })} />
         </Field>
         <Field label="Hạ cánh (giờ VN)">
-          <Input type="datetime-local" value={f.arriveAt} onChange={(e) => setF({ ...f, arriveAt: e.target.value })} />
+          <DateTimeInput value={f.arriveAt} onChange={(v) => setF({ ...f, arriveAt: v })} />
         </Field>
       </div>
       <h4 className="mb-2 mt-4 text-sm font-semibold">Giá theo gói (để trống = không bán gói đó)</h4>
@@ -281,10 +282,10 @@ function FlightDetailModal({ id, onClose }: { id: string; onClose: () => void })
                 <Input value={e.flightNo} onChange={(x) => setEdit({ ...e, flightNo: x.target.value.toUpperCase() })} />
               </Field>
               <Field label="Khởi hành (giờ VN)">
-                <Input type="datetime-local" value={e.departAt} onChange={(x) => setEdit({ ...e, departAt: x.target.value })} />
+                <DateTimeInput value={e.departAt} onChange={(v) => setEdit({ ...e, departAt: v })} />
               </Field>
               <Field label="Hạ cánh (giờ VN)">
-                <Input type="datetime-local" value={e.arriveAt} onChange={(x) => setEdit({ ...e, arriveAt: x.target.value })} />
+                <DateTimeInput value={e.arriveAt} onChange={(v) => setEdit({ ...e, arriveAt: v })} />
               </Field>
               {sold > 0 && <Notice tone="amber">Chuyến đã có khách: đổi giờ phải dùng tab Delay để khách được thông báo.</Notice>}
               <Button
@@ -346,10 +347,10 @@ function FlightDetailModal({ id, onClose }: { id: string; onClose: () => void })
               {st.status === 'DELAYED' && (
                 <>
                   <Field label="Giờ khởi hành mới">
-                    <Input type="datetime-local" value={st.newDepartAt || toLocalInput(f.departAt)} onChange={(x) => setSt({ ...st, newDepartAt: x.target.value })} />
+                    <DateTimeInput value={st.newDepartAt || toLocalInput(f.departAt)} onChange={(v) => setSt({ ...st, newDepartAt: v })} />
                   </Field>
                   <Field label="Giờ hạ cánh mới">
-                    <Input type="datetime-local" value={st.newArriveAt || toLocalInput(f.arriveAt)} onChange={(x) => setSt({ ...st, newArriveAt: x.target.value })} />
+                    <DateTimeInput value={st.newArriveAt || toLocalInput(f.arriveAt)} onChange={(v) => setSt({ ...st, newArriveAt: v })} />
                   </Field>
                 </>
               )}

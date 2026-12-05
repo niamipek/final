@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { cx } from './ui';
+import { ErrorBoundary } from './ErrorBoundary';
 
 export const BRAND = 'Final Airline';
 
@@ -95,7 +96,9 @@ export function Layout() {
         )}
       </header>
       <main className="container-page flex-1 py-6">
-        <Outlet />
+        <ErrorBoundary>
+          <Outlet />
+        </ErrorBoundary>
       </main>
       <Footer />
     </div>
@@ -187,7 +190,9 @@ export function AdminLayout() {
           </nav>
         </aside>
         <main className="min-w-0 flex-1 p-4 md:p-6">
-          <Outlet />
+          <ErrorBoundary>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

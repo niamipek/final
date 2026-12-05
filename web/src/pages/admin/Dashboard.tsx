@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { get } from '../../api/client';
-import { Card, ErrorBox, Field, Input, Spinner, Stat, Table } from '../../components/ui';
+import { Card, ErrorBox, Field, Spinner, Stat, Table } from '../../components/ui';
 import { addDays, money, ymd } from '../../lib/format';
+import { DateInput } from '../../components/DateInput';
 
 interface Revenue {
   totals: { payments: number; gross: number; bookingRevenue: number; changeRevenue: number; refunds: number; refunded: number; net: number };
@@ -32,10 +33,10 @@ export default function Dashboard() {
         <h1>Tổng quan</h1>
         <div className="flex gap-2">
           <Field label="Từ ngày">
-            <Input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
+            <DateInput value={range.from} onChange={(v) => setRange({ ...range, from: v })} />
           </Field>
           <Field label="Đến ngày">
-            <Input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
+            <DateInput value={range.to} onChange={(v) => setRange({ ...range, to: v })} />
           </Field>
         </div>
       </div>

@@ -35,7 +35,9 @@ export default function Checkout() {
   const qc = useQueryClient();
   const booking = useQuery({ queryKey: ['booking', id], queryFn: () => get<Booking>(`/bookings/${id}`) });
   const [step, setStep] = useState<Step>(2);
-  useEffect(() => window.scrollTo({ top: 0 }), [step]);
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [step]);
 
   if (booking.isLoading) return <Spinner />;
   if (booking.error) return <ErrorBox error={booking.error} />;

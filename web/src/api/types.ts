@@ -134,6 +134,8 @@ export interface BookingSegment {
   flightStatus: FlightStatus;
   cabin: Cabin;
   fareFamily: { code: string; name: string };
+  /** Giá gốc/khách người lớn của gói lúc đặt */
+  basePrice: number;
   fareRule: FareRule;
   checkin: { opensAt: string; closesAt: string; open: boolean };
 }
@@ -273,7 +275,8 @@ export interface Refund {
   attempts: number;
   processedAt: string | null;
   createdAt: string;
-  payment: { pnr: string; txnRef: string; amount: number; vnpTransactionNo: string | null };
+  /** null khi khoản hoàn không gắn được với giao dịch nào (ví dụ ghi nhận phần chưa có tiền) */
+  payment: { pnr: string; txnRef: string; amount: number; vnpTransactionNo: string | null } | null;
 }
 
 // ------------------------------------------------------------------ user

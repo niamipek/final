@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ApiError } from '../api/client';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { get, post } from '../api/client';
@@ -6,6 +7,7 @@ import type { Booking, FlightDetail, PaxType, SavedPassenger } from '../api/type
 import { useAuth } from '../auth/AuthContext';
 import { Alert, Button, Card, ErrorBox, Field, Input, Select, Spinner, Stepper, SummaryAside, SumRow, useToast } from '../components/ui';
 import { date, money, paxLabel, time } from '../lib/format';
+import { DateInput } from '../components/DateInput';
 
 interface PaxForm {
   type: PaxType;
@@ -15,6 +17,95 @@ interface PaxForm {
   idNumber: string;
   accompanyingAdultIndex?: number;
   save: boolean;
+}
+
+type Errs = Record<string, string>;
+
+const vnDay = (iso: string) => new Date(Date.parse(iso) + 7 * 3600_000).toISOString().slice(0, 10);
+const dmy = (ymd: string) => `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}`;
+function ageAt(dob: string, on: string) {
+  const [by, bm, bd] = dob.split('-').map(Number);
+  const [y, m, d] = on.split('-').map(Number);
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+}
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/** Tên theo giấy tờ: bỏ dấu, viết hoa, chỉ chữ cái và một dấu cách. "Nguyễn Văn Ân" → "NGUYEN VAN AN" */
+export const toPassportName = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toUpperCase()
+    .replace(/[^A-Z ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const ymdToday = () => vnDay(new Date().toISOString());
+const ID_RE = /^[A-Za-z0-9]{6,20}$/;
+const PHONE_RE = /^(0|\+84)(3|5|7|8|9)\d{8}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Kiểm tra trước khi gửi, cùng quy tắc với booking-service (rules.ts validatePassengers). Khóa lỗi: "<i>.<ô>". */
+function validate(pax: PaxForm[], contact: { email: string; phone: string }, departures: string[]): Errs {
+  const e: Errs = {};
+  const today = vnDay(new Date().toISOString());
+  const first = vnDay(departures[0]);
+  const used = new Set<number>();
+  pax.forEach((p, i) => {
+    const name = toPassportName(p.fullName);
+    if (name.length < 2) e[`${i}.fullName`] = 'Nhập họ tên (ít nhất 2 chữ cái)';
+    else if (name.length > 60) e[`${i}.fullName`] = 'Họ tên tối đa 60 ký tự';
+
+    if (!p.dob) e[`${i}.dob`] = 'Nhập ngày sinh đầy đủ theo dạng dd/mm/yyyy';
+    else if (p.dob > today) e[`${i}.dob`] = 'Ngày sinh không được ở tương lai';
+    else if (p.type === 'ADT' && ageAt(p.dob, first) < 12) e[`${i}.dob`] = `Người lớn phải từ 12 tuổi tại ngày bay ${dmy(first)}`;
+    else if (p.type === 'CHD' && (ageAt(p.dob, first) < 2 || ageAt(p.dob, first) > 11)) e[`${i}.dob`] = `Trẻ em phải từ 2 đến 11 tuổi tại ngày bay ${dmy(first)}`;
+    else if (p.type === 'INF') {
+      const bad = departures.map(vnDay).find((day) => daysBetween(p.dob, day) < 7 || ageAt(p.dob, day) >= 2);
+      if (bad) e[`${i}.dob`] = `Em bé phải từ 7 ngày đến dưới 2 tuổi tại ngày bay ${dmy(bad)} (đủ 2 tuổi thì đặt vé trẻ em)`;
+    }
+
+    const id = p.idNumber.trim();
+    if (p.type === 'ADT' && !id) e[`${i}.idNumber`] = 'Người lớn bắt buộc nhập số CCCD hoặc hộ chiếu';
+    else if (id && !ID_RE.test(id)) e[`${i}.idNumber`] = 'Chỉ gồm 6–20 chữ hoặc số, không dấu cách (CCCD 12 số)';
+
+    if (p.type === 'INF') {
+      const a = p.accompanyingAdultIndex;
+      if (a === undefined || pax[a]?.type !== 'ADT') e[`${i}.adult`] = 'Chọn người lớn đi kèm';
+      else if (used.has(a)) e[`${i}.adult`] = 'Mỗi người lớn chỉ đi kèm một em bé';
+      else used.add(a);
+    }
+  });
+  if (!EMAIL_RE.test(contact.email.trim())) e['contact.email'] = 'Email không hợp lệ';
+  if (!PHONE_RE.test(contact.phone.trim())) e['contact.phone'] = 'Số điện thoại Việt Nam không hợp lệ, ví dụ 0901234567';
+  return e;
+}
+
+/** Ánh xạ lỗi server "Hành khách #k (tên): …" về đúng ô. Trả về cả các lỗi không gắn được với ô nào. */
+function mapServerDetails(details: unknown): { fields: Errs; rest: string[] } {
+  const fields: Errs = {};
+  const rest: string[] = [];
+  if (!Array.isArray(details)) return { fields, rest };
+  for (const raw of details) {
+    if (typeof raw !== 'string') continue;
+    const m = /^Hành khách #(\d+) \(.*\): (.+)$/.exec(raw);
+    if (!m) {
+      rest.push(raw);
+      continue;
+    }
+    const i = Number(m[1]) - 1;
+    let msg = m[2].replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3/$2/$1');
+    let key = 'dob';
+    if (/giấy tờ/.test(msg)) key = 'idNumber';
+    else if (/accompanyingAdultIndex|đi kèm/.test(msg)) {
+      key = 'adult';
+      if (msg.includes('accompanyingAdultIndex')) msg = 'Chọn người lớn đi kèm';
+    }
+    fields[`${i}.${key}`] = msg.charAt(0).toUpperCase() + msg.slice(1);
+  }
+  return { fields, rest };
 }
 
 /** Màn 3: nhập hành khách và liên hệ, tạo booking giữ chỗ 15 phút (B1); chọn nhanh từ hành khách lưu sẵn (A8). */
@@ -44,8 +135,20 @@ export default function NewBooking() {
   const [contact, setContact] = useState({ email: user?.email ?? '', phone: user?.phone ?? '' });
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  /** Đã bấm Tiếp tục ít nhất một lần: từ đó kiểm tra lại ngay khi sửa từng ô. */
+  const [tried, setTried] = useState(false);
+  const [serverErrs, setServerErrs] = useState<Errs>({});
 
-  const update = (i: number, patch: Partial<PaxForm>) => setPax((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const fieldKey = (k: string) => (k === 'accompanyingAdultIndex' ? 'adult' : k);
+  const update = (i: number, patch: Partial<PaxForm>) => {
+    setPax((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+    // Sửa ô nào thì bỏ lỗi server của ô đó.
+    setServerErrs((s) => {
+      const n = { ...s };
+      for (const k of Object.keys(patch)) delete n[`${i}.${fieldKey(k)}`];
+      return n;
+    });
+  };
 
   if (!legs[0].flightId) return <ErrorBox error={new Error('Thiếu thông tin chuyến bay, vui lòng tìm chuyến lại')} />;
   if (flights.some((f) => f.isLoading)) return <Spinner />;
@@ -59,34 +162,60 @@ export default function NewBooking() {
   });
   const total = offers.reduce((s, o) => s + (o.fare?.estimate?.total ?? 0), 0);
   const adultIdx = pax.map((p, i) => (p.type === 'ADT' ? i : -1)).filter((i) => i >= 0);
+  const departures = offers.map((o) => o.flight.departAt);
+  const errs: Errs = { ...serverErrs, ...(tried ? validate(pax, contact, departures) : {}) };
+  const errCount = Object.keys(errs).length;
+
+  /** Cuộn tới ô sai đầu tiên và đặt con trỏ vào đó. */
+  const focusFirstError = () =>
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>('[data-invalid="true"]');
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
+    });
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setErr(null);
+    setTried(true);
+    const normalized = pax.map((p) => ({ ...p, fullName: toPassportName(p.fullName) }));
+    setPax(normalized);
+    if (Object.keys(validate(normalized, contact, departures)).length) {
+      focusFirstError();
+      return;
+    }
     setBusy(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     try {
       const booking = await post<Booking>('/bookings', {
         segments: legs,
-        passengers: pax.map((p) => ({
+        passengers: normalized.map((p) => ({
           type: p.type,
-          fullName: p.fullName.trim(),
+          fullName: p.fullName,
           dob: p.dob,
           gender: p.gender,
           ...(p.idNumber ? { idNumber: p.idNumber.trim() } : {}),
           ...(p.type === 'INF' ? { accompanyingAdultIndex: p.accompanyingAdultIndex } : {}),
         })),
-        contact,
+        contact: { email: contact.email.trim(), phone: contact.phone.trim() },
       });
       // Lưu hành khách được đánh dấu (không chặn luồng nếu lỗi).
       await Promise.allSettled(
-        pax.filter((p) => p.save).map((p) => post('/users/me/saved-passengers', { type: p.type, fullName: p.fullName.trim(), dob: p.dob, gender: p.gender, ...(p.idNumber ? { idNumber: p.idNumber } : {}) })),
+        normalized.filter((p) => p.save).map((p) => post('/users/me/saved-passengers', { type: p.type, fullName: p.fullName, dob: p.dob, gender: p.gender, ...(p.idNumber ? { idNumber: p.idNumber.trim() } : {}) })),
       );
       toast.success(`Đã giữ chỗ, mã đặt chỗ ${booking.pnr}`);
       nav(`/bookings/${booking.id}/checkout`, { replace: true });
     } catch (e) {
-      setErr(e);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      const mapped = e instanceof ApiError && e.errorCode === 'INVALID_PASSENGERS' ? mapServerDetails(e.details) : null;
+      if (mapped && Object.keys(mapped.fields).length) {
+        setServerErrs(mapped.fields);
+        if (mapped.rest.length) setErr(new Error(mapped.rest.join('. ')));
+        focusFirstError();
+      } else {
+        setErr(e);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     } finally {
       setBusy(false);
     }
@@ -96,10 +225,15 @@ export default function NewBooking() {
   const paxTitle = (i: number) => `${paxLabel[pax[i].type]} ${typeNo(i)}${pax[i].type === 'CHD' ? ' (2–11 tuổi)' : pax[i].type === 'INF' ? ' (dưới 2 tuổi)' : ''}`;
 
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={submit} noValidate>
       <Stepper current={1} onGo={() => nav(-1)} />
       <div className="mb-4 space-y-2" aria-live="polite">
         <ErrorBox error={err} />
+        {errCount > 0 && (
+          <Alert tone="danger" title={`Còn ${errCount} ô chưa đúng.`}>
+            Vui lòng sửa các ô viền đỏ bên dưới rồi bấm Tiếp tục.
+          </Alert>
+        )}
         {busy && <Alert tone="info">Đang giữ chỗ với hệ thống chuyến bay. Việc này thường mất 1–2 giây, khi hệ thống bận có thể tới 10 giây. Vui lòng không đóng trang.</Alert>}
       </div>
       <div className="grid gap-6 lg:grid-cols-12">
@@ -120,7 +254,7 @@ export default function NewBooking() {
                       value=""
                       onChange={(e) => {
                         const s = matching.find((x) => x.id === e.target.value);
-                        if (s) update(i, { fullName: s.fullName, dob: s.dob.slice(0, 10), gender: s.gender, idNumber: s.idNumber ?? '' });
+                        if (s) update(i, { fullName: toPassportName(s.fullName), dob: s.dob.slice(0, 10), gender: s.gender, idNumber: s.idNumber ?? '' });
                       }}
                     >
                       <option value="">Chọn từ hành khách đã lưu…</option>
@@ -134,11 +268,18 @@ export default function NewBooking() {
                 }
               >
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Họ và tên" hint="Đúng như trên giấy tờ tùy thân, ví dụ NGUYEN VAN AN">
-                    <Input value={p.fullName} onChange={(e) => update(i, { fullName: e.target.value })} required autoComplete="name" />
+                  <Field label="Họ và tên" hint="Viết in hoa không dấu (tự chuyển), ví dụ NGUYEN VAN AN" error={errs[`${i}.fullName`]}>
+                    <Input
+                      value={p.fullName}
+                      onChange={(e) => update(i, { fullName: e.target.value.toUpperCase() })}
+                      onBlur={() => update(i, { fullName: toPassportName(p.fullName) })}
+                      required
+                      autoComplete="name"
+                      aria-invalid={!!errs[`${i}.fullName`] || undefined}
+                    />
                   </Field>
-                  <Field label="Ngày sinh">
-                    <Input type="date" value={p.dob} onChange={(e) => update(i, { dob: e.target.value })} required />
+                  <Field label="Ngày sinh" hint="dd/mm/yyyy" error={errs[`${i}.dob`]}>
+                    <DateInput value={p.dob} onChange={(v) => update(i, { dob: v })} max={ymdToday()} required invalid={!!errs[`${i}.dob`]} />
                   </Field>
                   <Field label="Giới tính">
                     <Select value={p.gender} onChange={(e) => update(i, { gender: e.target.value as PaxForm['gender'] })}>
@@ -146,11 +287,20 @@ export default function NewBooking() {
                       <option value="FEMALE">Nữ</option>
                     </Select>
                   </Field>
-                  <Field label={p.type === 'ADT' ? 'Số CCCD hoặc hộ chiếu' : 'Số CCCD hoặc hộ chiếu (không bắt buộc)'} hint="6–20 chữ hoặc số">
-                    <Input value={p.idNumber} onChange={(e) => update(i, { idNumber: e.target.value })} required={p.type === 'ADT'} pattern="[A-Za-z0-9]{6,20}" title="6–20 chữ hoặc số" />
+                  <Field
+                    label={p.type === 'ADT' ? 'Số CCCD hoặc hộ chiếu' : 'Số CCCD hoặc hộ chiếu (không bắt buộc)'}
+                    hint="CCCD 12 số hoặc số hộ chiếu"
+                    error={errs[`${i}.idNumber`]}
+                  >
+                    <Input
+                      value={p.idNumber}
+                      onChange={(e) => update(i, { idNumber: e.target.value.replace(/\s/g, '').toUpperCase() })}
+                      required={p.type === 'ADT'}
+                      aria-invalid={!!errs[`${i}.idNumber`] || undefined}
+                    />
                   </Field>
                   {p.type === 'INF' && (
-                    <Field label="Đi kèm người lớn">
+                    <Field label="Đi kèm người lớn" error={errs[`${i}.adult`]}>
                       <Select value={p.accompanyingAdultIndex} onChange={(e) => update(i, { accompanyingAdultIndex: Number(e.target.value) })}>
                         {adultIdx.map((ai) => (
                           <option key={ai} value={ai}>
@@ -170,11 +320,11 @@ export default function NewBooking() {
           })}
           <Card title="Thông tin liên hệ">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Email nhận vé điện tử">
+              <Field label="Email nhận vé điện tử" error={errs['contact.email']}>
                 <Input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} required autoComplete="email" />
               </Field>
-              <Field label="Số điện thoại" hint="Ví dụ 0901234567">
-                <Input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} required pattern="(0|\+84)(3|5|7|8|9)\d{8}" autoComplete="tel" />
+              <Field label="Số điện thoại" hint="Ví dụ 0901234567" error={errs['contact.phone']}>
+                <Input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} required inputMode="tel" autoComplete="tel" />
               </Field>
             </div>
           </Card>

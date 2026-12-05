@@ -21,6 +21,8 @@ export const ipnCounter = new Counter({
 
 /** Trạng thái payment còn nhận kết quả từ IPN (UC24 bước 3). */
 const OPEN: Payment['status'][] = ['PENDING', 'CANCELLED', 'EXPIRED'];
+/** Khoảng thời gian dùng lại URL thanh toán PENDING cũ (5 phút) */
+const REUSE_URL_MS = 5 * 60_000;
 
 export function vnpayConfig() {
   const publicBase = env('PUBLIC_BASE_URL', 'http://localhost:8080').replace(/\/$/, '');
@@ -68,9 +70,14 @@ export class PaymentsService implements OnApplicationBootstrap {
       // Khóa theo booking: hai request tạo URL cùng lúc không sinh hai payment PENDING.
       await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext(${dto.bookingId}))) l`;
       const pending = await tx.payment.findMany({ where: { bookingId: dto.bookingId, changeId: dto.changeId ?? null, status: 'PENDING' } });
-      const same = pending.find((p) => p.amount === amount && p.expiresAt.getTime() === expiresAt.getTime());
+      // Dùng lại URL cũ chỉ khi cùng số tiền và vừa tạo trong REUSE_URL_MS (khách bấm thanh toán hai lần).
+      // Quá thời gian đó thì tạo giao dịch mới: VNPay có thể đã khóa giao dịch cũ (nhập sai thẻ 3 lần, khách hủy...).
+      const same = pending.find(
+        (p) => p.amount === amount && p.expiresAt.getTime() === expiresAt.getTime() && now.getTime() - p.createdAt.getTime() < REUSE_URL_MS,
+      );
       if (same) return this.urlView(same, true);
-      // Tổng tiền đã đổi (chọn thêm ghế/dịch vụ): hủy URL cũ, tạo URL mới (UC23 ngoại lệ).
+      // Tổng tiền đã đổi (chọn thêm ghế/dịch vụ) hoặc URL cũ đã quá hạn dùng lại: hủy URL cũ, tạo URL mới (UC23 ngoại lệ).
+      // Payment CANCELLED vẫn nhận IPN thành công nếu khách lỡ trả bằng URL cũ (xem OPEN).
       if (pending.length) await tx.payment.updateMany({ where: { id: { in: pending.map((p) => p.id) }, status: 'PENDING' }, data: { status: 'CANCELLED' } });
 
       const txnRef = `${target.pnr}${now.getTime().toString(36).toUpperCase()}`;

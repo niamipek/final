@@ -6,6 +6,7 @@ import type { Paged, Payment, SavedPassenger } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, Pagination, Select, Spinner, StatusBadge, Table, Tabs, useToast } from '../components/ui';
 import { dateShort, dateTime, money, paxLabel, paymentStatus } from '../lib/format';
+import { DateInput } from '../components/DateInput';
 
 type Tab = 'info' | 'password' | 'passengers' | 'payments';
 
@@ -224,7 +225,7 @@ function PassengersTab() {
               <Input value={edit.fullName} onChange={(e) => setEdit({ ...edit, fullName: e.target.value })} />
             </Field>
             <Field label="Ngày sinh">
-              <Input type="date" value={edit.dob} onChange={(e) => setEdit({ ...edit, dob: e.target.value })} />
+              <DateInput value={edit.dob} onChange={(v) => setEdit({ ...edit, dob: v })} />
             </Field>
             <Field label="Giới tính">
               <Select value={edit.gender} onChange={(e) => setEdit({ ...edit, gender: e.target.value as SavedPassenger['gender'] })}>

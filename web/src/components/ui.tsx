@@ -44,12 +44,19 @@ export function Button({
 
 // ------------------------------------------------------------------ Form fields
 
-export function Field({ label, children, hint, className }: { label: ReactNode; children: ReactNode; hint?: ReactNode; className?: string }) {
+/** Ô nhập có nhãn; `error` hiện chữ đỏ dưới ô (ô con tự viền đỏ nhờ aria-invalid). */
+export function Field({ label, children, hint, error, className }: { label: ReactNode; children: ReactNode; hint?: ReactNode; error?: ReactNode; className?: string }) {
   return (
-    <label className={cx('block', className)}>
+    <label className={cx('block', className)} data-invalid={error ? 'true' : undefined}>
       <span className="label">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-xs text-ink-muted">{hint}</span>}
+      {error ? (
+        <span className="mt-1 block text-xs font-medium text-danger" role="alert">
+          {error}
+        </span>
+      ) : (
+        hint && <span className="mt-1 block text-xs text-ink-muted">{hint}</span>
+      )}
     </label>
   );
 }
@@ -309,7 +316,7 @@ export const useToast = () => useContext(ToastCtx);
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, ReactNode][]; value: T; onChange: (v: T) => void }) {
   return (
-    <div className="flex gap-4 overflow-x-auto border-b border-line" role="tablist">
+    <div className="no-scrollbar flex gap-4 overflow-x-auto overflow-y-hidden border-b border-line" role="tablist">
       {tabs.map(([k, label]) => (
         <button
           key={k}
@@ -333,7 +340,7 @@ export const BOOKING_STEPS = ['Chọn chuyến bay', 'Hành khách', 'Dịch v�
 export function Stepper({ current, onGo }: { current: number; onGo?: (i: number) => void }) {
   return (
     <nav aria-label="Các bước đặt vé" className="mb-6 border-b border-line">
-      <ol className="flex overflow-x-auto">
+      <ol className="no-scrollbar flex overflow-x-auto overflow-y-hidden">
         {BOOKING_STEPS.map((s, i) => {
           const done = i < current;
           const cur = i === current;
