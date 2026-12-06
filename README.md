@@ -75,8 +75,8 @@ Kiểm tra bằng `docker compose ps`: mọi container phải ở trạng thái 
 |---|---|---|
 | Bí mật nội bộ | `INTERNAL_API_KEY`, `LOOKUP_TOKEN_SECRET`, `POSTGRES_PASSWORD`, `RABBITMQ_PASS`, `GRAFANA_ADMIN_PASSWORD` | Đặt chuỗi ngẫu nhiên |
 | Admin seed | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | **Đổi mật khẩu trước khi public qua ngrok** |
-| ngrok | `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`, `PUBLIC_BASE_URL` | Domain tĩnh miễn phí của ngrok |
-| VNPay sandbox | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_REFUND_MODE`, `VNPAY_RETURN_URL` | Đăng ký tại https://sandbox.vnpaytest.vn/devreg/. Khai báo IPN URL là `https://<NGROK_DOMAIN>/api/payments/vnpay/ipn` |
+| ngrok | `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`, `PUBLIC_BASE_URL` | Domain tĩnh miễn phí của ngrok (`NGROK_DOMAIN` không kèm `https://`) |
+| VNPay sandbox | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_REFUND_MODE`, `VNPAY_RETURN_URL` | Đăng ký tại https://sandbox.vnpaytest.vn/devreg/. Khai báo IPN URL là `https://<NGROK_DOMAIN>/api/payments/vnpay/ipn`. Mặc định `VNPAY_RETURN_URL` trỏ `localhost:8080` để demo cùng máy (tránh trang cảnh báo ngrok free); nếu demo qua thiết bị khác thì đặt `https://<NGROK_DOMAIN>/payment/result` |
 | Gmail SMTP | `SMTP_USER`, `SMTP_PASS` | `SMTP_PASS` là App Password (cần bật xác thực 2 bước). Để trống thì email được ghi ra file `.eml` thay vì gửi |
 
 Hệ thống vẫn chạy được khi chưa có tài khoản VNPay hoặc Gmail. Thanh toán thật chỉ cần thêm VNPay và ngrok để IPN về được.
@@ -102,7 +102,7 @@ cd web && npm install && npm run dev     # http://localhost:5173, /api được 
 | 1 | Tìm chuyến, lọc, chọn gói giá | `/` | Mọi người |
 | 2 | Đăng nhập / đăng ký / quên mật khẩu (OTP) | `/login` | Mọi người |
 | 3 | Nhập hành khách, giữ chỗ | `/book?...` (mở từ màn 1) | Khách đã đăng nhập |
-| 4–5 | Chọn ghế → dịch vụ + voucher → thanh toán VNPay | `/bookings/:id/checkout` | Chủ booking |
+| 4–5 | Dịch vụ + voucher → chọn ghế → thanh toán VNPay | `/bookings/:id/checkout` | Chủ booking |
 | 6 | Kết quả thanh toán | `/payment/result` (VNPay chuyển về) | Mọi người |
 | 7 | Đặt chỗ của tôi | `/bookings` | Khách đã đăng nhập |
 | 8 | Chi tiết booking: vé, hủy/hoàn, check-in, boarding pass, đổi chuyến | `/bookings/:id` | Chủ booking hoặc khách tra cứu |
@@ -119,9 +119,10 @@ cd web && npm install && npm run dev     # http://localhost:5173, /api được 
 ## Kiểm thử
 
 ```bash
-npm ci                 # cài dependency cho monorepo (một lần)
-npm test               # 83 unit test (Jest) của 6 service, không cần DB
-npm run e2e            # Postman/Newman E2E qua gateway (cần hệ thống đang chạy)
+npm ci                                            # cài dependency cho monorepo (một lần)
+npm run build:common && npm run prisma:generate   # build @fb/common và sinh Prisma client (cần trước khi chạy test/e2e)
+npm test                                          # 83 unit test (Jest) của 6 service, không cần DB
+npm run e2e                                       # Postman/Newman E2E qua gateway (cần hệ thống đang chạy)
 ```
 
 - Collection: [postman/flight-booking.postman_collection.json](postman/flight-booking.postman_collection.json), sinh lại bằng `npm run e2e:build`.
@@ -135,36 +136,3 @@ npm run e2e            # Postman/Newman E2E qua gateway (cần hệ thống đan
 - Mỗi service expose `/metrics`: HTTP request và latency, event RabbitMQ, lời gọi nội bộ, outbox, metric nghiệp vụ.
 - Prometheus scrape theo [infra/prometheus](infra/prometheus) và có cảnh báo (alert rules).
 - Grafana tự nạp datasource và dashboard khi khởi động.
-
-## Chạy từng service khi phát triển (không dùng Docker cho service)
-
-```bash
-npm ci && npm run build
-npm run infra:up                           # chỉ bật DB, Redis, RabbitMQ (cổng 5433–5437, 6380, 5673)
-cd apps/auth-service && npm start          # tương tự cho các service khác
-```
-
-## Tài liệu
-
-| Tài liệu | Nội dung |
-|---|---|
-| [docs/USE_CASES.md](docs/USE_CASES.md) | Sơ đồ và đặc tả use case theo tác nhân |
-| [docs/ERD.md](docs/ERD.md) | ERD từng service (sinh từ `schema.prisma` bằng `npm run erd`) |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc, giao tiếp, saga, bảo mật, triển khai |
-| [docs/API_ENDPOINTS.md](docs/API_ENDPOINTS.md), [docs/REST_API.xlsx](docs/REST_API.xlsx) | Danh sách REST API (public và internal) |
-| [docs/HUONG_DAN_GIAM_SAT.md](docs/HUONG_DAN_GIAM_SAT.md) | Hướng dẫn từng bước kiểm tra Prometheus và Grafana |
-| [docs/KIEM_THU.md](docs/KIEM_THU.md) | Chiến lược và kết quả kiểm thử (unit, E2E, kịch bản, thủ công) |
-| [docs/PLAN.md](docs/PLAN.md) | Kế hoạch, phạm vi, quy tắc nghiệp vụ |
-| [docs/HUONG_DAN_DOC_CODE.md](docs/HUONG_DAN_DOC_CODE.md) | Hướng dẫn đọc code và các luồng chính |
-
-## Cấu trúc thư mục
-
-```
-apps/            6 service NestJS (mỗi service có prisma/schema.prisma và Dockerfile riêng)
-libs/common/     @fb/common: error filter, health/metrics, RabbitMQ, outbox, HTTP nội bộ, guard
-web/             nginx: phục vụ FE, proxy /api tới gateway
-infra/           cấu hình Prometheus, Grafana
-postman/         collection và environment E2E
-scripts/         sinh khóa JWT, ERD, chạy E2E
-docs/            tài liệu thiết kế
-```
